@@ -33,6 +33,7 @@ type Collector interface {
 }
 type TunnelManager interface {
 	Ensure(context.Context, model.Node, model.Service) (string, error)
+	Maintain(context.Context, model.Node, model.Service)
 	CloseNode(string)
 	CloseService(string)
 }
@@ -46,6 +47,7 @@ type Server struct {
 	assets                              fs.FS
 	mux                                 *http.ServeMux
 	configMu                            sync.RWMutex
+	autoTunnelContext                   context.Context
 	launchMu                            sync.Mutex
 	launches                            map[*pendingLaunch]struct{}
 	queue                               chan string
@@ -158,8 +160,17 @@ func (s *Server) Start(ctx context.Context) {
 			}
 		}
 	}()
+	s.configMu.Lock()
+	s.autoTunnelContext = ctx
+	s.startAutoTunnels("")
+	s.configMu.Unlock()
 }
-func (s *Server) Wait()  { s.wg.Wait() }
+func (s *Server) Wait() {
+	s.configMu.Lock()
+	s.autoTunnelContext = nil
+	s.configMu.Unlock()
+	s.wg.Wait()
+}
 func (s *Server) Close() { s.actions.Close() }
 func (s *Server) schedule(id string) {
 	select {
@@ -229,6 +240,7 @@ func (s *Server) updateNode(w http.ResponseWriter, r *http.Request) {
 		s.cancelLaunches(id, "")
 		s.actions.CancelNode(id)
 		s.tunnels.CloseNode(id)
+		s.startAutoTunnels(id)
 		s.metrics.Remove(id)
 		s.schedule(id)
 	}
@@ -325,14 +337,16 @@ func (s *Server) createService(w http.ResponseWriter, r *http.Request) {
 	}
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
-	if _, err := s.store.Node(v.NodeID); err != nil {
+	n, err := s.store.Node(v.NodeID)
+	if err != nil {
 		fail(w, 400, "the selected node does not exist")
 		return
 	}
-	v, err := s.store.SaveService(v, true)
+	v, err = s.store.SaveService(v, true)
 	if handleError(w, err) {
 		return
 	}
+	s.startAutoTunnel(n, v)
 	jsonResponse(w, 201, v)
 }
 func (s *Server) updateService(w http.ResponseWriter, r *http.Request) {
@@ -351,7 +365,8 @@ func (s *Server) updateService(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err.Error())
 		return
 	}
-	if _, err = s.store.Node(v.NodeID); err != nil {
+	n, err := s.store.Node(v.NodeID)
+	if err != nil {
 		fail(w, 400, "the selected node does not exist")
 		return
 	}
@@ -361,6 +376,7 @@ func (s *Server) updateService(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cancelLaunches("", id)
 	s.tunnels.CloseService(id)
+	s.startAutoTunnel(n, v)
 	jsonResponse(w, 200, v)
 }
 func (s *Server) deleteService(w http.ResponseWriter, r *http.Request) {
@@ -382,6 +398,19 @@ func (s *Server) cancelLaunches(nodeID, serviceID string) {
 		if (nodeID != "" && pending.nodeID == nodeID) || (serviceID != "" && pending.serviceID == serviceID) {
 			pending.cancel()
 		}
+	}
+}
+
+func (s *Server) trackTunnelLaunch(nodeID, serviceID string, cancel context.CancelFunc) func() {
+	pending := &pendingLaunch{nodeID: nodeID, serviceID: serviceID, cancel: cancel}
+	s.launchMu.Lock()
+	s.launches[pending] = struct{}{}
+	s.launchMu.Unlock()
+	return func() {
+		cancel()
+		s.launchMu.Lock()
+		delete(s.launches, pending)
+		s.launchMu.Unlock()
 	}
 }
 
@@ -416,13 +445,9 @@ func (s *Server) openService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-	defer cancel()
-	pending := &pendingLaunch{nodeID: n.ID, serviceID: v.ID, cancel: cancel}
-	s.launchMu.Lock()
-	s.launches[pending] = struct{}{}
-	s.launchMu.Unlock()
+	finish := s.trackTunnelLaunch(n.ID, v.ID, cancel)
+	defer finish()
 	s.configMu.RUnlock()
-	defer func() { s.launchMu.Lock(); delete(s.launches, pending); s.launchMu.Unlock() }()
 	location, err := s.tunnels.Ensure(ctx, n, v)
 	if err != nil {
 		nonce := token()

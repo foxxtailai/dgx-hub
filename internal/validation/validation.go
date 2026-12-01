@@ -63,6 +63,9 @@ func Service(v *model.Service) error {
 	if v.RemotePort < 1 || v.RemotePort > 65535 {
 		return errors.New("service port must be between 1 and 65535")
 	}
+	if v.FixedLocalPort != nil && (*v.FixedLocalPort < 1 || *v.FixedLocalPort > 65535) {
+		return errors.New("fixed local port must be between 1 and 65535")
+	}
 	if v.Scheme == "" {
 		v.Scheme = "http"
 	}

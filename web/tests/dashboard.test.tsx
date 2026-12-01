@@ -7,7 +7,7 @@ import type { Action, ActionRun, Metrics, Node, Service } from '../src/types';
 
 vi.mock('../src/api', () => ({ api: vi.fn(), getSession: vi.fn() }));
 const node: Node = { id: 'node', name: 'Elly', color: 'green', ssh_target: 'elly', data_path: '' };
-const service: Service = { id: 'service', name: 'Notebook', node_id: node.id, remote_host: '127.0.0.1', remote_port: 8080, scheme: 'http', path: '/' };
+const service: Service = { id: 'service', name: 'Notebook', node_id: node.id, remote_host: '127.0.0.1', remote_port: 8080, scheme: 'http', path: '/', fixed_local_port: null, auto_start_tunnel: false };
 const action: Action = { id: 'action', name: 'Check', description: '', steps: [{ name: '', command: 'echo hello', timeout_seconds: 60, on_error: 'stop' }], node_ids: [node.id], confirm_before_run: false };
 const initialMetrics: Metrics = { node_id: node.id, status: 'online', stale: false, last_success: '2026-11-01T08:00:00Z', cpu: 20, gpu: 10, temperature_c: 62.4, power_w: 45.67, memory: null, disks: [], errors: {} };
 type Request = { path: string; signal?: AbortSignal };
@@ -51,6 +51,30 @@ beforeEach(() => {
     if (path === '/api/action-runs/run/cancel') { runs = [{ ...runs[0], status: 'cancelled' }]; return runs[0]; }
     throw new Error(`Unexpected request: ${method} ${path}`);
   });
+});
+
+it('defaults tunnel settings and saves, restores, and clears them from the service editor', async () => {
+  render(<App />); await settle();
+  let dialog = await open('Add service');
+  const fixedPort = () => dialog.getByRole('spinbutton', { name: /Fixed local port/ }) as HTMLInputElement;
+  const autoStart = () => dialog.getByRole('checkbox', { name: /Auto-start tunnel/ }) as HTMLInputElement;
+  expect(fixedPort().value).toBe('');
+  expect(autoStart().checked).toBe(false);
+  fireEvent.click(dialog.getByRole('button', { name: 'Cancel' })); await settle();
+
+  dialog = await open('Edit Notebook');
+  fireEvent.change(fixedPort(), { target: { value: '18080' } });
+  fireEvent.click(autoStart());
+  fireEvent.click(dialog.getByRole('button', { name: 'Save changes' })); await settle();
+  expect(savedService).toMatchObject({ fixed_local_port: 18080, auto_start_tunnel: true });
+
+  dialog = await open('Edit Notebook');
+  expect(fixedPort().value).toBe('18080');
+  expect(autoStart().checked).toBe(true);
+  fireEvent.change(fixedPort(), { target: { value: '' } });
+  fireEvent.click(autoStart());
+  fireEvent.click(dialog.getByRole('button', { name: 'Save changes' })); await settle();
+  expect(savedService).toMatchObject({ fixed_local_port: null, auto_start_tunnel: false });
 });
 
 describe('dashboard polling', () => {

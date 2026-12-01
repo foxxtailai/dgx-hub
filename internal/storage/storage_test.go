@@ -88,9 +88,9 @@ func TestNodeColorMigration(t *testing.T) {
 			s.Close()
 			t.Fatalf("migrated nodes: %+v %v", nodes, err)
 		}
-		if service, err := s.Service("old-service"); err != nil || service.NodeID != "old-node" {
+		if service, err := s.Service("old-service"); err != nil || service.NodeID != "old-node" || service.FixedLocalPort != nil || service.AutoStartTunnel {
 			s.Close()
-			t.Fatalf("migration lost service: %+v %v", service, err)
+			t.Fatalf("migrated service: %+v %v", service, err)
 		}
 		nodes[0].Color = "orange"
 		if _, err = s.SaveNode(nodes[0], false); err != nil {

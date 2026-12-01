@@ -11,13 +11,15 @@ type Node struct {
 }
 
 type Service struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	NodeID     string `json:"node_id"`
-	RemoteHost string `json:"remote_host"`
-	RemotePort int    `json:"remote_port"`
-	Scheme     string `json:"scheme"`
-	Path       string `json:"path"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	NodeID          string `json:"node_id"`
+	RemoteHost      string `json:"remote_host"`
+	RemotePort      int    `json:"remote_port"`
+	Scheme          string `json:"scheme"`
+	Path            string `json:"path"`
+	FixedLocalPort  *int   `json:"fixed_local_port"`
+	AutoStartTunnel bool   `json:"auto_start_tunnel"`
 }
 
 type Memory struct {

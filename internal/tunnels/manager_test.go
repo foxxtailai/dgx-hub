@@ -47,6 +47,8 @@ func fakeManager(t *testing.T) (*Manager, *atomic.Int32) {
 	m := New()
 	count := &atomic.Int32{}
 	m.probe = func(context.Context, string, string, int) error { return nil }
+	m.checkConfig = func(context.Context, string) error { return nil }
+	m.retryDelay = 20 * time.Millisecond
 	m.command = func(ctx context.Context, args ...string) *exec.Cmd {
 		count.Add(1)
 		var bind string
@@ -207,6 +209,88 @@ func TestBindRaceRetriesAnotherPort(t *testing.T) {
 	}
 	if urlPort(t, u) == occupied || count.Load() != 2 {
 		t.Fatalf("port race was not retried: %s, starts %d", u, count.Load())
+	}
+}
+
+func TestFixedLocalPortDoesNotFallBack(t *testing.T) {
+	m, count := fakeManager(t)
+	node, service := fixture()
+	blocker, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Close()
+	port := blocker.Addr().(*net.TCPAddr).Port
+	service.FixedLocalPort = &port
+	m.port = func() (int, error) { return 0, fmt.Errorf("unexpected automatic port allocation") }
+	if _, err = m.Ensure(context.Background(), node, service); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("fixed local port %d", port)) || count.Load() != 1 {
+		t.Fatalf("expected one fixed-port bind failure, got %v and %d starts", err, count.Load())
+	}
+	if err = blocker.Close(); err != nil {
+		t.Fatal(err)
+	}
+	location, err := m.Ensure(context.Background(), node, service)
+	if err != nil || urlPort(t, location) != port {
+		t.Fatalf("expected fixed port %d, got %q (%v)", port, location, err)
+	}
+	samePort := port
+	service.FixedLocalPort = &samePort
+	node.Color = "orange"
+	if again, err := m.Ensure(context.Background(), node, service); err != nil || again != location || count.Load() != 2 {
+		t.Fatalf("expected existing tunnel, got %q (%v) and %d starts", again, err, count.Load())
+	}
+}
+
+func TestMaintainReconnectsWithoutRemoteEndpointProbe(t *testing.T) {
+	m, _ := fakeManager(t)
+	node, service := fixture()
+	port, err := freePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.FixedLocalPort, service.AutoStartTunnel = &port, true
+	m.probe = func(context.Context, string, string, int) error { return fmt.Errorf("remote service is offline") }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		m.Maintain(ctx, node, service)
+	}()
+	waitForTunnel := func(previous *tunnel) *tunnel {
+		t.Helper()
+		deadline := time.After(5 * time.Second)
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-deadline:
+				t.Fatal("auto-start tunnel did not listen on its fixed port")
+			case <-ticker.C:
+				m.mu.Lock()
+				child := m.items[service.ID]
+				m.mu.Unlock()
+				if child != nil && child != previous && child.alive() && listening(port) {
+					return child
+				}
+			}
+		}
+	}
+	child := waitForTunnel(nil)
+	if err = child.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	<-child.done
+	_ = waitForTunnel(child)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("auto-start worker did not stop on cancellation")
+	}
+	m.CloseService(service.ID)
+	if listening(port) {
+		t.Fatal("listener remains after service cleanup")
 	}
 }
 

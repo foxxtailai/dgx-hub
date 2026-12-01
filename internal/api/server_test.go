@@ -84,6 +84,7 @@ func TestMetricsSensorJSONIncludesNumbersAndNulls(t *testing.T) {
 type fakeTunnels struct {
 	ensures                   int
 	closedNode, closedService string
+	maintain                  func(context.Context, model.Node, model.Service)
 }
 
 type blockingTunnel struct{ started chan struct{} }
@@ -93,8 +94,9 @@ func (b *blockingTunnel) Ensure(ctx context.Context, _ model.Node, _ model.Servi
 	<-ctx.Done()
 	return "", ctx.Err()
 }
-func (*blockingTunnel) CloseNode(string)    {}
-func (*blockingTunnel) CloseService(string) {}
+func (*blockingTunnel) Maintain(context.Context, model.Node, model.Service) {}
+func (*blockingTunnel) CloseNode(string)                                    {}
+func (*blockingTunnel) CloseService(string)                                 {}
 
 func TestSlowOpenDoesNotBlockCRUDAndDeletionCancelsIt(t *testing.T) {
 	s, _ := setup(t)
@@ -145,6 +147,11 @@ func TestSlowOpenDoesNotBlockCRUDAndDeletionCancelsIt(t *testing.T) {
 func (f *fakeTunnels) Ensure(context.Context, model.Node, model.Service) (string, error) {
 	f.ensures++
 	return "http://127.0.0.1:45678/", nil
+}
+func (f *fakeTunnels) Maintain(ctx context.Context, node model.Node, service model.Service) {
+	if f.maintain != nil {
+		f.maintain(ctx, node, service)
+	}
 }
 func (f *fakeTunnels) CloseNode(id string)    { f.closedNode = id }
 func (f *fakeTunnels) CloseService(id string) { f.closedService = id }

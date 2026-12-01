@@ -99,15 +99,23 @@ function NodeForm({ node, onClose, onSave }: { node?: Node; onClose: () => void;
 }
 
 function ServiceForm({ service, nodes, onClose, onSave }: { service?: Service; nodes: Node[]; onClose: () => void; onSave: (value: ServiceInput) => Promise<void> }) {
-  const [value, setValue] = useState<ServiceInput>({ name: service?.name || '', node_id: service?.node_id || nodes[0]?.id || '', remote_host: service?.remote_host || '127.0.0.1', remote_port: service?.remote_port || 8080, scheme: service?.scheme || 'http', path: service?.path || '/' });
-  const [port, setPort] = useState(String(value.remote_port));
+  const [value, setValue] = useState({
+    name: service?.name || '', node_id: service?.node_id || nodes[0]?.id || '',
+    remote_host: service?.remote_host || '127.0.0.1', remote_port: String(service?.remote_port ?? 8080),
+    scheme: service?.scheme || 'http', path: service?.path || '/',
+    fixed_local_port: String(service?.fixed_local_port ?? ''), auto_start_tunnel: service?.auto_start_tunnel ?? false,
+  });
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  const change = (key: keyof ServiceInput, input: string) => setValue(current => ({ ...current, [key]: input }));
+  const change = <K extends keyof typeof value,>(key: K, input: (typeof value)[K]) => setValue(current => ({ ...current, [key]: input }));
   async function submit(event: FormEvent) {
     event.preventDefault(); setError('');
-    const cleaned = { ...value, name: value.name.trim(), remote_host: value.remote_host.trim(), path: value.path.trim() || '/', remote_port: Number(port) };
+    const cleaned: ServiceInput = {
+      ...value, name: value.name.trim(), remote_host: value.remote_host.trim(), path: value.path.trim() || '/',
+      remote_port: Number(value.remote_port), fixed_local_port: value.fixed_local_port === '' ? null : Number(value.fixed_local_port),
+    };
     if (!cleaned.name || !cleaned.node_id || !cleaned.remote_host) return setError(t.required);
     if (!Number.isInteger(cleaned.remote_port) || cleaned.remote_port < 1 || cleaned.remote_port > 65535) return setError(t.invalidPort);
+    if (cleaned.fixed_local_port !== null && (!Number.isInteger(cleaned.fixed_local_port) || cleaned.fixed_local_port < 1 || cleaned.fixed_local_port > 65535)) return setError(t.invalidPort);
     if (!cleaned.path.startsWith('/') || cleaned.path.startsWith('//')) return setError(t.invalidPath);
     if (/[\s/\\?#]/.test(cleaned.remote_host) || cleaned.remote_host.includes('://')) return setError(t.invalidHost);
     setBusy(true); try { await onSave(cleaned); } catch (err) { setError(errorText(err)); setBusy(false); }
@@ -115,8 +123,17 @@ function ServiceForm({ service, nodes, onClose, onSave }: { service?: Service; n
   return <Modal title={service ? t.editService : t.newService} description={t.serviceFormDescription} onClose={() => !busy && onClose()}><form onSubmit={submit}>
     <label className="field">{t.name}<input autoFocus required maxLength={100} value={value.name} placeholder={t.serviceNamePlaceholder} onChange={event => change('name', event.target.value)} /></label>
     <label className="field">{t.node}<select className={`node-select ${nodeColorClass(nodes.find(node => node.id === value.node_id))}`} required value={value.node_id} onChange={event => change('node_id', event.target.value)}><option value="" disabled>{t.selectNode}</option>{nodes.map(node => <option className={nodeColorClass(node)} key={node.id} value={node.id}>{node.name}</option>)}</select></label>
-    <div className="form-row"><label className="field grow">{t.host}<input required maxLength={253} value={value.remote_host} spellCheck={false} onChange={event => change('remote_host', event.target.value)} /></label><label className="field port-field">{t.port}<input required type="number" min={1} max={65535} step={1} value={port} onChange={event => setPort(event.target.value)} /></label></div><p className="hint remote-host-hint">{t.hostHint}</p>
+    <div className="form-row"><label className="field grow">{t.host}<input required maxLength={253} value={value.remote_host} spellCheck={false} onChange={event => change('remote_host', event.target.value)} /></label><label className="field port-field">{t.port}<input required type="number" min={1} max={65535} step={1} value={value.remote_port} onChange={event => change('remote_port', event.target.value)} /></label></div><p className="hint remote-host-hint">{t.hostHint}</p>
     <div className="form-row"><label className="field protocol-field">{t.protocol}<select value={value.scheme} onChange={event => change('scheme', event.target.value)}><option value="http">HTTP</option><option value="https">HTTPS</option></select></label><label className="field grow">{t.path}<input maxLength={2048} value={value.path} spellCheck={false} onChange={event => change('path', event.target.value)} /></label></div><p className="hint remote-host-hint">{t.pathHint}</p>
+    <label className="field">
+      <span id="fixed-local-port-label">{t.fixedLocalPort}</span><span className="optional">{t.optional}</span>
+      <input type="number" min={1} max={65535} step={1} value={value.fixed_local_port} aria-labelledby="fixed-local-port-label" aria-describedby="fixed-local-port-hint" onChange={event => change('fixed_local_port', event.target.value)} />
+      <span className="hint" id="fixed-local-port-hint">{t.fixedLocalPortHint}</span>
+    </label>
+    <label className="action-checkbox">
+      <input type="checkbox" checked={value.auto_start_tunnel} aria-labelledby="auto-start-tunnel-label" aria-describedby="auto-start-tunnel-hint" onChange={event => change('auto_start_tunnel', event.target.checked)} />
+      <span><span id="auto-start-tunnel-label">{t.autoStartTunnel}</span><span className="hint" id="auto-start-tunnel-hint">{t.autoStartTunnelHint}</span></span>
+    </label>
     {error && <div className="form-error" role="alert"><Icon name="alert" size={16} />{error}</div>}
     <div className="modal-footer"><button type="button" className="button button-secondary" disabled={busy} onClick={onClose}>{t.cancel}</button><button className="button button-primary" disabled={busy}>{busy ? t.saving : service ? t.save : t.addService}</button></div>
   </form></Modal>;
