@@ -10,16 +10,39 @@ type Node struct {
 	DataPath  string `json:"data_path"`
 }
 
+type ActionButton struct {
+	SVG              string `json:"svg"`
+	Color            string `json:"color"`
+	Hidden           bool   `json:"hidden"`
+	ConfirmBeforeRun bool   `json:"confirm_before_run"`
+}
+
+type ServiceAction struct {
+	ActionButton
+	ID    string       `json:"id"`
+	Name  string       `json:"name"`
+	Steps []ActionStep `json:"steps"`
+}
+
+type ServiceSettings struct {
+	Icon            string          `json:"icon"`
+	Open            ActionButton    `json:"open"`
+	Actions         []ServiceAction `json:"actions"`
+	CheckCommand    string          `json:"check_command"`
+	IntervalSeconds int             `json:"interval_seconds"`
+}
+
 type Service struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	NodeID          string `json:"node_id"`
-	RemoteHost      string `json:"remote_host"`
-	RemotePort      int    `json:"remote_port"`
-	Scheme          string `json:"scheme"`
-	Path            string `json:"path"`
-	FixedLocalPort  *int   `json:"fixed_local_port"`
-	AutoStartTunnel bool   `json:"auto_start_tunnel"`
+	Settings        ServiceSettings `json:"settings"`
+	ID              string          `json:"id"`
+	Name            string          `json:"name"`
+	NodeID          string          `json:"node_id"`
+	RemoteHost      string          `json:"remote_host"`
+	RemotePort      int             `json:"remote_port"`
+	Scheme          string          `json:"scheme"`
+	Path            string          `json:"path"`
+	FixedLocalPort  *int            `json:"fixed_local_port"`
+	AutoStartTunnel bool            `json:"auto_start_tunnel"`
 }
 
 type Memory struct {

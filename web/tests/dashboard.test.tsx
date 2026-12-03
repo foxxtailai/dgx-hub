@@ -42,6 +42,12 @@ beforeEach(() => {
     requests.push({ path, signal });
     if (path === '/api/nodes') { const result = nextNodes; nextNodes = undefined; return result || { nodes: [node] }; }
     if (path === '/api/services') return { services: [savedService] };
+    if (path === '/api/service-activity') return { [service.id]: 'active' };
+    if (path.startsWith('/api/services/service/actions/') && method === 'POST') {
+      runs = [{ id: 'run', action_id: 'service:service:restart', action_name: 'Restart notebook', node_id: node.id,
+        node_name: node.name, status: 'success', started_at: new Date().toISOString(), duration_ms: 0, error: '', steps: [] }];
+      return runs[0];
+    }
     if (path.endsWith('/metrics')) { const result = nextMetric; nextMetric = undefined; return result || metric; }
     if (path === '/api/services/service' && method === 'PATCH') { savedService = { ...service, ...body as object }; return savedService; }
     if (path.endsWith('/check')) return { ok: true, code: 'ok', message: 'Ready', steps: [] };
@@ -75,6 +81,34 @@ it('defaults tunnel settings and saves, restores, and clears them from the servi
   fireEvent.click(autoStart());
   fireEvent.click(dialog.getByRole('button', { name: 'Save changes' })); await settle();
   expect(savedService).toMatchObject({ fixed_local_port: null, auto_start_tunnel: false });
+});
+
+it('saves a service-specific action, hides Open and confirms the command on the tile', async () => {
+  render(<App />); await settle();
+  expect(screen.getByRole('link', { name: 'Open Notebook' }).getAttribute('href')).toContain('token=launch');
+  const dialog = await open('Edit Notebook');
+  fireEvent.change(dialog.getByLabelText(/Check command/), { target: { value: 'check-notebook' } });
+  fireEvent.change(dialog.getByLabelText('Polling interval (seconds)'), { target: { value: '5' } });
+  fireEvent.click(dialog.getByText('Open', { selector: 'summary' }));
+  fireEvent.click(dialog.getByLabelText('Show on tile'));
+  fireEvent.click(dialog.getByRole('button', { name: /Create action/ }));
+  const editor = within(dialog.getByLabelText('Action name').closest('details')!);
+  fireEvent.change(editor.getByLabelText('Action name'), { target: { value: 'Restart notebook' } });
+  fireEvent.change(editor.getByLabelText('Button icon'), { target: { value: 'restart' } });
+  fireEvent.change(editor.getByLabelText('Icon color'), { target: { value: '#abcdef' } });
+  fireEvent.change(editor.getByLabelText('Command'), { target: { value: 'restart-notebook' } });
+  fireEvent.click(editor.getByLabelText('Ask for confirmation before running'));
+  fireEvent.click(dialog.getByRole('button', { name: 'Save changes' })); await settle();
+  expect(savedService.settings).toMatchObject({ open: { hidden: true }, check_command: 'check-notebook', interval_seconds: 5,
+    actions: [{ svg: expect.stringContaining('<svg'), color: '#abcdef', name: 'Restart notebook', confirm_before_run: true }] });
+  expect(screen.queryByRole('link', { name: 'Open Notebook' })).toBeNull();
+  expect(screen.getByText('Active')).toBeTruthy();
+  const confirm = await open('Restart notebook');
+  expect(confirm.getByText('restart-notebook')).toBeTruthy();
+  expect(requests.filter(request => request.path.endsWith('/runs'))).toHaveLength(0);
+  fireEvent.click(confirm.getByRole('button', { name: 'Run' })); await settle();
+  expect(api).toHaveBeenCalledWith(`/api/services/service/actions/${savedService.settings?.actions[0].id}/runs`, 'POST', { confirmed: true });
+  expect(screen.getByText('Run details')).toBeTruthy();
 });
 
 describe('dashboard polling', () => {

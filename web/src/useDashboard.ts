@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, getSession } from './api';
 import { t } from './strings';
-import type { Metrics, Node, Service, Session } from './types';
+import type { Activity, Metrics, Node, Service, Session } from './types';
 
 const message = (error: unknown) => error instanceof Error ? error.message : t.requestFailed;
 
 export function useDashboard(paused: boolean) {
   const [nodes, setNodes] = useState<Node[]>([]);
   const [services, setServices] = useState<Service[]>([]);
+  const [activity, setActivity] = useState<Record<string, Activity>>({});
   const [metrics, setMetrics] = useState<Record<string, Metrics>>({});
   const [session, setSession] = useState<Session>();
   const [loading, setLoading] = useState(true);
@@ -93,5 +94,25 @@ export function useDashboard(paused: boolean) {
     return stop;
   }, [paused, revision]);
 
-  return { nodes, services, metrics, session, loading, refreshing, connectionError, refresh, pause };
+  useEffect(() => {
+    const monitored = services.filter(service => service.settings?.check_command);
+    if (paused || !monitored.length) return;
+    const delay = Math.min(10, ...monitored.map(service => service.settings?.interval_seconds || 30)) * 1000;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const states = await api<Record<string, Activity>>('/api/service-activity', 'GET', undefined, controller.signal);
+        if (!controller.signal.aborted) setActivity(states);
+      } catch {
+        if (!controller.signal.aborted) setActivity(Object.fromEntries(monitored.map(service => [service.id, 'unknown'])));
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(poll, delay);
+      }
+    }
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [services, paused]);
+
+  return { nodes, services, activity, metrics, session, loading, refreshing, connectionError, refresh, pause };
 }

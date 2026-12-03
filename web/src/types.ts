@@ -1,6 +1,16 @@
 export type NodeColor = 'green' | 'blue' | 'orange' | 'red' | 'yellow';
 export interface Node { id: string; name: string; color: NodeColor; ssh_target: string; data_path: string }
+export interface ActionButton {
+  svg: string; color: string; hidden: boolean; confirm_before_run: boolean;
+}
+export interface ServiceAction extends ActionButton { id: string; name: string; steps: ActionStep[] }
+export interface ServiceSettings {
+  icon: string; open: ActionButton; actions: ServiceAction[];
+  check_command: string; interval_seconds: number;
+}
+export type Activity = 'pending' | 'active' | 'inactive' | 'unknown';
 export interface Service {
+  settings?: ServiceSettings;
   id: string; name: string; node_id: string; remote_host: string; remote_port: number; scheme: string; path: string;
   fixed_local_port: number | null; auto_start_tunnel: boolean;
 }

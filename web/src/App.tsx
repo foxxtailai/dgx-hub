@@ -1,31 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import type { FormEvent } from 'react';
+import { Icon } from './Icon';
 import { api } from './api';
 import { useDashboard } from './useDashboard';
 import { t } from './strings';
 import { Modal } from './Modal';
+import { ServiceTile, openURL } from './ServiceTile';
+import { ServiceSettingsFields, settingsFor } from './ServiceSettings';
 import { NodeActions } from './Actions';
 import { ConnectXStatus } from './ConnectXStatus';
 import appIcon from './assets/app-icon.png';
 import { NodeName, nodeColorClass, nodeColors } from './NodeName';
-import type { Metrics, Node, NodeInput, Service, ServiceInput, SSHCheck, TerminalResult } from './types';
-
-type IconName = 'plus' | 'grid' | 'server' | 'link' | 'terminal' | 'arrow' | 'edit' | 'trash' | 'close' | 'refresh' | 'shield' | 'copy' | 'check' | 'alert' | 'chevron';
-function Icon({ name, size = 18, className = '' }: { name: IconName; size?: number; className?: string }) {
-  const paths: Record<IconName, ReactNode> = {
-    plus: <path d="M12 5v14M5 12h14" />, grid: <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>,
-    server: <><rect x="3" y="3" width="18" height="7" rx="2" /><rect x="3" y="14" width="18" height="7" rx="2" /><path d="M7 6.5h.01M7 17.5h.01M16 6.5h2M16 17.5h2" /></>,
-    link: <><path d="m10 13 4-4m-5 7-1 1a4.2 4.2 0 0 1-6-6l4-4a4.2 4.2 0 0 1 6 0m0 1 1-1a4.2 4.2 0 0 1 6 6l-4 4a4.2 4.2 0 0 1-6 0" /></>,
-    terminal: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3m6 0h4" /></>,
-    arrow: <path d="M7 17 17 7M7 7h10v10" />, edit: <><path d="m15 5 4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15z" /></>,
-    trash: <><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" /></>, close: <path d="m6 6 12 12M6 18 18 6" />,
-    refresh: <><path d="M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 13 2M5 16a8 8 0 0 0 13 2" /></>,
-    shield: <><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6z" /><path d="m8.5 12 2.5 2.5 4.5-5" /></>,
-    copy: <><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
-    check: <path d="m5 12 4 4L19 6" />, alert: <><path d="m12 3 10 18H2zM12 9v5M12 17h.01" /></>, chevron: <path d="m9 5 7 7-7 7" />,
-  };
-  return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
-}
+import type { ActionRun, ServiceAction, Metrics, Node, NodeInput, Service, ServiceInput, SSHCheck, TerminalResult } from './types';
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : t.requestFailed;
 const percent = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? t.na : `${Math.round(value)}%`;
@@ -36,11 +22,6 @@ function bytes(value: number): string {
   const order = value === 0 ? 0 : Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
   return `${(value / 1024 ** order).toFixed(order >= 3 ? 1 : 0)} ${units[order]}`;
 }
-function endpoint(service: Service) {
-  const host = service.remote_host.includes(':') && !service.remote_host.startsWith('[') ? `[${service.remote_host}]` : service.remote_host;
-  return `${service.scheme}://${host}:${service.remote_port}${service.path || '/'}`;
-}
-
 function CopyCommand({ command }: { command: string }) {
   const [copied, setCopied] = useState(false); const [failed, setFailed] = useState(false);
   const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -100,6 +81,7 @@ function NodeForm({ node, onClose, onSave }: { node?: Node; onClose: () => void;
 
 function ServiceForm({ service, nodes, onClose, onSave }: { service?: Service; nodes: Node[]; onClose: () => void; onSave: (value: ServiceInput) => Promise<void> }) {
   const [value, setValue] = useState({
+    settings: settingsFor(service?.settings),
     name: service?.name || '', node_id: service?.node_id || nodes[0]?.id || '',
     remote_host: service?.remote_host || '127.0.0.1', remote_port: String(service?.remote_port ?? 8080),
     scheme: service?.scheme || 'http', path: service?.path || '/',
@@ -120,7 +102,7 @@ function ServiceForm({ service, nodes, onClose, onSave }: { service?: Service; n
     if (/[\s/\\?#]/.test(cleaned.remote_host) || cleaned.remote_host.includes('://')) return setError(t.invalidHost);
     setBusy(true); try { await onSave(cleaned); } catch (err) { setError(errorText(err)); setBusy(false); }
   }
-  return <Modal title={service ? t.editService : t.newService} description={t.serviceFormDescription} onClose={() => !busy && onClose()}><form onSubmit={submit}>
+  return <Modal wide title={service ? t.editService : t.newService} description={t.serviceFormDescription} onClose={() => !busy && onClose()}><form onSubmit={submit}>
     <label className="field">{t.name}<input autoFocus required maxLength={100} value={value.name} placeholder={t.serviceNamePlaceholder} onChange={event => change('name', event.target.value)} /></label>
     <label className="field">{t.node}<select className={`node-select ${nodeColorClass(nodes.find(node => node.id === value.node_id))}`} required value={value.node_id} onChange={event => change('node_id', event.target.value)}><option value="" disabled>{t.selectNode}</option>{nodes.map(node => <option className={nodeColorClass(node)} key={node.id} value={node.id}>{node.name}</option>)}</select></label>
     <div className="form-row"><label className="field grow">{t.host}<input required maxLength={253} value={value.remote_host} spellCheck={false} onChange={event => change('remote_host', event.target.value)} /></label><label className="field port-field">{t.port}<input required type="number" min={1} max={65535} step={1} value={value.remote_port} onChange={event => change('remote_port', event.target.value)} /></label></div><p className="hint remote-host-hint">{t.hostHint}</p>
@@ -134,6 +116,7 @@ function ServiceForm({ service, nodes, onClose, onSave }: { service?: Service; n
       <input type="checkbox" checked={value.auto_start_tunnel} aria-labelledby="auto-start-tunnel-label" aria-describedby="auto-start-tunnel-hint" onChange={event => change('auto_start_tunnel', event.target.checked)} />
       <span><span id="auto-start-tunnel-label">{t.autoStartTunnel}</span><span className="hint" id="auto-start-tunnel-hint">{t.autoStartTunnelHint}</span></span>
     </label>
+    <ServiceSettingsFields value={value.settings} onChange={settings => change('settings', settings)} />
     {error && <div className="form-error" role="alert"><Icon name="alert" size={16} />{error}</div>}
     <div className="modal-footer"><button type="button" className="button button-secondary" disabled={busy} onClick={onClose}>{t.cancel}</button><button className="button button-primary" disabled={busy}>{busy ? t.saving : service ? t.save : t.addService}</button></div>
   </form></Modal>;
@@ -159,19 +142,21 @@ function SSHGuide({ node, onClose, onTerminal, onChecked }: { node: Node; onClos
   </Modal>;
 }
 
-type Editor = { type: 'node'; node?: Node } | { type: 'service'; service?: Service } | { type: 'delete-node'; node: Node } | { type: 'delete-service'; service: Service } | { type: 'setup'; node: Node } | { type: 'actions'; node: Node };
+type Editor = { type: 'node'; node?: Node } | { type: 'service'; service?: Service } | { type: 'delete-node'; node: Node } | { type: 'delete-service'; service: Service } | { type: 'setup'; node: Node } | { type: 'actions'; node: Node; initialRunID?: string } | { type: 'confirm-service'; service: Service; action?: ServiceAction };
 type Notice = { text: string; error?: boolean; command?: string };
 
 export default function App() {
-  const [editor, setEditor] = useState<Editor>(); const [notice, setNotice] = useState<Notice>(); const [deleting, setDeleting] = useState(false); const [deleteError, setDeleteError] = useState('');
-  const { nodes, services, metrics, session, loading, refreshing, connectionError, refresh, pause } = useDashboard(Boolean(editor));
+  const [editor, setEditor] = useState<Editor>(); const [notice, setNotice] = useState<Notice>(); const [deleting, setDeleting] = useState(false); const [dialogError, setDialogError] = useState('');
+  const [launching, setLaunching] = useState(false);
+  const launchPending = useRef(false);
+  const { nodes, services, activity, metrics, session, loading, refreshing, connectionError, refresh, pause } = useDashboard(Boolean(editor));
   useEffect(() => { if (!notice || notice.command || notice.error) return; const timer = setTimeout(() => setNotice(undefined), 4500); return () => clearTimeout(timer); }, [notice]);
   const afterCheck = useCallback(() => { void refresh(); }, [refresh]);
   async function terminal(node: Node) {
     try { const result = await api<TerminalResult>(`/api/nodes/${node.id}/terminal`, 'POST'); setNotice(result.ok ? { text: t.terminalOpened } : { text: result.error || t.terminalFailed, error: true, command: result.command || `ssh ${node.ssh_target}` }); }
     catch (err) { setNotice({ text: errorText(err), error: true, command: `ssh ${node.ssh_target}` }); }
   }
-  function openEditor(value: Editor) { pause(); setDeleteError(''); setEditor(value); }
+  function openEditor(value: Editor) { pause(); setDialogError(''); setEditor(value); }
   async function saveNode(value: NodeInput) {
     const existing = editor?.type === 'node' ? editor.node : undefined;
     await api<Node>(existing ? `/api/nodes/${existing.id}` : '/api/nodes', existing ? 'PATCH' : 'POST', value);
@@ -182,11 +167,31 @@ export default function App() {
     await api<Service>(existing ? `/api/services/${existing.id}` : '/api/services', existing ? 'PATCH' : 'POST', value);
     setEditor(undefined); setNotice({ text: t.serviceSaved }); await refresh();
   }
+  async function runServiceAction(service: Service, action: ServiceAction, confirmed = false) {
+    const node = nodes.find(item => item.id === service.node_id);
+    if (!node || launchPending.current) return;
+    if (action.confirm_before_run && !confirmed) {
+      openEditor({ type: 'confirm-service', service, action });
+      return;
+    }
+    launchPending.current = true;
+    setLaunching(true);
+    try {
+      const run = await api<ActionRun>(`/api/services/${service.id}/actions/${action.id}/runs`, 'POST', { confirmed });
+      openEditor({ type: 'actions', node, initialRunID: run.id });
+    } catch (err) {
+      if (confirmed) setDialogError(errorText(err));
+      else setNotice({ text: errorText(err), error: true });
+    } finally {
+      launchPending.current = false;
+      setLaunching(false);
+    }
+  }
   async function remove() {
     if (editor?.type !== 'delete-node' && editor?.type !== 'delete-service') return;
-    setDeleting(true); setDeleteError('');
+    setDeleting(true); setDialogError('');
     try { await api(editor.type === 'delete-node' ? `/api/nodes/${editor.node.id}` : `/api/services/${editor.service.id}`, 'DELETE'); setEditor(undefined); setNotice({ text: t.deleted }); await refresh(); }
-    catch (err) { setDeleteError(errorText(err)); } finally { setDeleting(false); }
+    catch (err) { setDialogError(errorText(err)); } finally { setDeleting(false); }
   }
   const online = nodes.filter(node => metrics[node.id]?.status === 'online').length;
   const deleteServices = editor?.type === 'delete-node' ? services.filter(service => service.node_id === editor.node.id) : [];
@@ -200,10 +205,13 @@ export default function App() {
             {nodes.length ? <div className="nodes-grid">{nodes.map(node => <NodeCard key={node.id} node={node} nodes={nodes} metrics={metrics[node.id]} onEdit={() => openEditor({ type: 'node', node })} onDelete={() => openEditor({ type: 'delete-node', node })} onSetup={() => openEditor({ type: 'setup', node })} onTerminal={() => void terminal(node)} onActions={() => openEditor({ type: 'actions', node })} />)}</div> : <div className="empty-state"><div className="empty-art"><Icon name="server" size={34} /><span>+</span></div><h3>{t.noNodesTitle}</h3><p>{t.noNodesDescription}</p><button className="button button-secondary" onClick={() => openEditor({ type: 'node' })}><Icon name="plus" size={16} />{t.addNode}</button></div>}
           </section>
           <section id="services" className="section services-section"><div className="section-heading"><div className="section-title"><div><h2>{t.services}<span className="count">{services.length}</span></h2><p>{t.servicesDescription}</p></div></div><button className="button button-secondary" disabled={!nodes.length} title={!nodes.length ? t.addNodeFirst : undefined} onClick={() => openEditor({ type: 'service' })}><Icon name="plus" size={17} />{t.addService}</button></div>
-            {services.length ? <div className="services-table"><div className="service-table-head"><span>{t.name}</span><span>{t.node}</span><span>{t.endpoint}</span><span className="sr-only">{t.actions}</span></div>{services.map(service => {
-              const serviceNode = nodes.find(node => node.id === service.node_id);
-              return <article className="service-row" key={service.id}><div className="service-identity"><span className="service-icon"><Icon name="link" size={18} /></span><h3>{service.name}</h3></div><span className="service-node"><i className={metrics[service.node_id]?.status === 'online' ? 'dot-online' : ''} /><NodeName node={serviceNode} fallback={serviceNode ? undefined : t.unknownNode} /></span><code className="service-endpoint" title={endpoint(service)}>{endpoint(service)}</code><div className="service-actions"><button className="icon-button" title={t.edit} aria-label={`${t.edit} ${service.name}`} onClick={() => openEditor({ type: 'service', service })}><Icon name="edit" size={15} /></button><button className="icon-button danger-hover" title={t.remove} aria-label={`${t.remove} ${service.name}`} onClick={() => openEditor({ type: 'delete-service', service })}><Icon name="trash" size={15} /></button>{session ? <a className="button button-open" href={`/services/${encodeURIComponent(service.id)}/open?token=${encodeURIComponent(session.launch_token)}`} target="_blank" rel="noopener noreferrer">{t.open}<Icon name="arrow" size={15} /></a> : <button className="button button-open" disabled>{t.open}<Icon name="arrow" size={15} /></button>}</div></article>;
-            })}<div className="table-footnote"><Icon name="shield" size={13} />{t.tunnelNote}</div></div> : <div className="empty-state empty-services"><div className="empty-art"><Icon name="link" size={32} /></div><h3>{t.noServicesTitle}</h3><p>{nodes.length ? t.noServicesDescription : t.addNodeFirst}</p>{nodes.length > 0 && <button className="button button-secondary" onClick={() => openEditor({ type: 'service' })}><Icon name="plus" size={16} />{t.addService}</button>}</div>}
+            {services.length ? <div className="services-grid">{services.map(service =>
+              <ServiceTile key={service.id} service={service} node={nodes.find(node => node.id === service.node_id)}
+                token={session?.launch_token} activity={activity[service.id]} busy={launching}
+                online={metrics[service.node_id]?.status === 'online' && !metrics[service.node_id]?.stale}
+                onEdit={() => openEditor({ type: 'service', service })} onDelete={() => openEditor({ type: 'delete-service', service })}
+                onConfirmOpen={() => openEditor({ type: 'confirm-service', service })} onAction={action => void runServiceAction(service, action)} />
+            )}</div> : <div className="empty-state empty-services"><div className="empty-art"><Icon name="link" size={32} /></div><h3>{t.noServicesTitle}</h3><p>{nodes.length ? t.noServicesDescription : t.addNodeFirst}</p>{nodes.length > 0 && <button className="button button-secondary" onClick={() => openEditor({ type: 'service' })}><Icon name="plus" size={16} />{t.addService}</button>}</div>}
           </section>
         </>}
         <footer className="page-footer"><span><Icon name="shield" size={13} />{t.footer}</span><span>{nodes.length} {t.countNodes}<i />{services.length} {t.countServices}</span></footer>
@@ -212,8 +220,17 @@ export default function App() {
     {editor?.type === 'node' && <NodeForm node={editor.node} onClose={() => setEditor(undefined)} onSave={saveNode} />}
     {editor?.type === 'service' && <ServiceForm service={editor.service} nodes={nodes} onClose={() => setEditor(undefined)} onSave={saveService} />}
     {editor?.type === 'setup' && <SSHGuide node={editor.node} onClose={() => setEditor(undefined)} onTerminal={() => void terminal(editor.node)} onChecked={afterCheck} />}
-    {editor?.type === 'actions' && <NodeActions node={nodes.find(node => node.id === editor.node.id) || editor.node} nodes={nodes} online={metrics[editor.node.id]?.status === 'online' && !metrics[editor.node.id]?.stale} onClose={() => setEditor(undefined)} />}
-    {(editor?.type === 'delete-node' || editor?.type === 'delete-service') && <Modal title={editor.type === 'delete-node' ? t.deleteNodeTitle : t.deleteServiceTitle} onClose={() => !deleting && setEditor(undefined)}><div className="delete-content"><div className="delete-target"><Icon name={editor.type === 'delete-node' ? 'server' : 'link'} /><strong>{editor.type === 'delete-node' ? <NodeName node={editor.node} /> : editor.service.name}</strong></div><p>{editor.type === 'delete-node' ? deleteServices.length ? t.deleteNodeDescription : t.deleteNodeEmptyDescription : t.deleteServiceDescription}</p>{deleteServices.length > 0 && <ul className="delete-services">{deleteServices.map(service => <li key={service.id}><Icon name="link" size={14} />{service.name}</li>)}</ul>}<p className="hint">{t.remoteUnaffected}</p>{deleteError && <div role="alert" className="form-error">{deleteError}</div>}</div><div className="modal-footer"><button className="button button-secondary" disabled={deleting} onClick={() => setEditor(undefined)}>{t.cancel}</button><button className="button button-danger" disabled={deleting} onClick={() => void remove()}>{deleting ? t.deleting : t.remove}</button></div></Modal>}
+    {editor?.type === 'actions' && <NodeActions initialRunID={editor.initialRunID} node={nodes.find(node => node.id === editor.node.id) || editor.node} nodes={nodes} online={metrics[editor.node.id]?.status === 'online' && !metrics[editor.node.id]?.stale} onClose={() => setEditor(undefined)} />}
+    {editor?.type === 'confirm-service' && <Modal title={editor.action ? t.confirmRun : t.openConfirm} onClose={() => !launching && setEditor(undefined)}>
+      <div className="delete-target"><strong>{editor.service.name}</strong>{editor.action && <span>{editor.action.name}</span>}</div>
+      {editor.action && <ol className="action-confirm-steps">{editor.action.steps.map((step, index) => <li key={index}><pre className="action-command-preview">{step.command}</pre></li>)}</ol>}
+      {dialogError && <div className="form-error" role="alert">{dialogError}</div>}
+      <div className="modal-footer"><button className="button button-secondary" disabled={launching} onClick={() => setEditor(undefined)}>{t.cancel}</button>
+        {editor.action ? <button className="button button-primary" disabled={launching} onClick={() => editor.action && void runServiceAction(editor.service, editor.action, true)}>{t.run}</button>
+          : session && <a className="button button-primary" href={openURL(editor.service, session.launch_token) + '&confirmed=1'} target="_blank" rel="noopener noreferrer" onClick={() => setEditor(undefined)}>{t.open}</a>}
+      </div>
+    </Modal>}
+    {(editor?.type === 'delete-node' || editor?.type === 'delete-service') && <Modal title={editor.type === 'delete-node' ? t.deleteNodeTitle : t.deleteServiceTitle} onClose={() => !deleting && setEditor(undefined)}><div className="delete-content"><div className="delete-target"><Icon name={editor.type === 'delete-node' ? 'server' : 'link'} /><strong>{editor.type === 'delete-node' ? <NodeName node={editor.node} /> : editor.service.name}</strong></div><p>{editor.type === 'delete-node' ? deleteServices.length ? t.deleteNodeDescription : t.deleteNodeEmptyDescription : t.deleteServiceDescription}</p>{deleteServices.length > 0 && <ul className="delete-services">{deleteServices.map(service => <li key={service.id}><Icon name="link" size={14} />{service.name}</li>)}</ul>}<p className="hint">{t.remoteUnaffected}</p>{dialogError && <div role="alert" className="form-error">{dialogError}</div>}</div><div className="modal-footer"><button className="button button-secondary" disabled={deleting} onClick={() => setEditor(undefined)}>{t.cancel}</button><button className="button button-danger" disabled={deleting} onClick={() => void remove()}>{deleting ? t.deleting : t.remove}</button></div></Modal>}
     {notice && <div className={`toast ${notice.error ? 'toast-error' : ''}`} role={notice.error ? 'alert' : 'status'}><Icon name={notice.error ? 'alert' : 'check'} size={19} /><div><p>{notice.text}</p>{notice.command && <CopyCommand command={notice.command} />}</div><button className="icon-button" aria-label={t.dismiss} onClick={() => setNotice(undefined)}><Icon name="close" size={16} /></button></div>}
   </div>;
 }

@@ -66,7 +66,11 @@ Windows Terminal is preferred and opens an explicit new, visible window with the
 
 Each service records the endpoint **as seen by its SSH node**. Two services on different nodes can use the same remote port. Tunnels bind to `127.0.0.1`. Leave **Fixed local port** blank to allocate a port automatically. With a fixed port, DGX Hub uses that port and reports a connection error if it cannot bind it.
 
-**Auto-start tunnel** starts the tunnel when DGX Hub launches and retries if the SSH connection cannot be established or drops. It is off by default. Saving a service with auto-start enabled starts its tunnel immediately. Editing or deleting a service closes its previous tunnel. Deleting a node also deletes its saved services after confirmation.
+**Auto-start tunnel** starts the tunnel when DGX Hub launches and retries if the SSH connection cannot be established or drops. It is off by default. Saving a service with auto-start enabled starts its tunnel immediately. Changing the endpoint or tunnel settings closes the previous tunnel. Deleting a service also closes its tunnel. Deleting a node also deletes its saved services after confirmation.
+
+Service tiles show the endpoint, node and activity. Use **Edit** to set the tile SVG and configure its buttons. **Open** is visible by default. Each custom action belongs to this service and runs its ordered SSH steps on the assigned node. Choose an Open, Start, Stop or Restart icon or paste an SVG, select its color, and choose visibility and confirmation. Action results are available in the node’s history.
+
+For an **Activity check**, enter a command such as `systemctl is-active --quiet jupyter.service` and a polling interval in seconds. DGX Hub checks immediately and waits the configured interval between probes while the hub is running. Exit code 0 shows **Active**. Other remote exit codes show **Inactive**, with 255 reserved for SSH failures. A connection error or 15-second timeout shows **Check unavailable**. Clear the command to disable monitoring.
 
 HTTP and HTTPS are supported. DGX Hub does not bypass HTTPS certificate checks, rewrite application URLs, or handle application authentication and WebSocket traffic. HTTPS services must have certificates suitable for the local URL or their own appropriate setup. DGX Hub checks remote TCP reachability and tunnel readiness without interpreting HTTP responses.
 
