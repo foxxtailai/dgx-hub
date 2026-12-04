@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, getSession } from './api';
 import { t } from './strings';
 import type { Activity, Metrics, Node, Service, Session } from './types';
@@ -94,25 +94,39 @@ export function useDashboard(paused: boolean) {
     return stop;
   }, [paused, revision]);
 
+  // The API returns all cached readings in one response. Only a change to the
+  // monitoring configuration should reset the clock when services are reloaded.
+  const activitySchedule = useMemo(() => JSON.stringify(services
+    .filter(service => service.settings?.check_command)
+    .map(service => ({
+      id: service.id, node: service.node_id, command: service.settings!.check_command,
+      interval: service.settings!.interval_seconds || 30,
+    }))
+    .sort((a, b) => a.id.localeCompare(b.id))), [services]);
+
   useEffect(() => {
-    const monitored = services.filter(service => service.settings?.check_command);
+    const monitored: { id: string; interval: number }[] = JSON.parse(activitySchedule);
     if (paused || !monitored.length) return;
-    const delay = Math.min(10, ...monitored.map(service => service.settings?.interval_seconds || 30)) * 1000;
+    const delay = Math.max(3, Math.min(...monitored.map(service => service.interval))) * 1000;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
+      let next = delay;
       try {
         const states = await api<Record<string, Activity>>('/api/service-activity', 'GET', undefined, controller.signal);
         if (!controller.signal.aborted) setActivity(states);
+        // A long-interval probe may still be collecting its first reading.
+        if (monitored.some(({ id }) => states[id] === 'pending')) next = 3000;
       } catch {
         if (!controller.signal.aborted) setActivity(Object.fromEntries(monitored.map(service => [service.id, 'unknown'])));
+        next = Math.min(delay, 10_000);
       } finally {
-        if (!controller.signal.aborted) timer = setTimeout(poll, delay);
+        if (!controller.signal.aborted) timer = setTimeout(poll, next);
       }
     }
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [services, paused]);
+  }, [activitySchedule, paused, revision]);
 
   return { nodes, services, activity, metrics, session, loading, refreshing, connectionError, refresh, pause };
 }

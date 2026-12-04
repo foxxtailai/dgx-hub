@@ -24,7 +24,7 @@ CPU2	110	0	60	880	0	0	0	0
 
 func testCollector() *Collector {
 	c := New()
-	c.checkConfig = func(context.Context, string) error { return nil }
+	c.sessionArgs = func(context.Context, string) ([]string, error) { return []string{"-o", "ClearAllForwardings=yes"}, nil }
 	return c
 }
 

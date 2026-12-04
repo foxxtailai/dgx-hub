@@ -537,15 +537,23 @@ func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) boo
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		fail(w, 400, "invalid JSON: "+err.Error())
-		return false
+	err := dec.Decode(v)
+	message := "send a single JSON object"
+	if err != nil {
+		message = "invalid JSON: " + err.Error()
+	} else {
+		err = dec.Decode(new(any))
+		if err == io.EOF {
+			return true
+		}
 	}
-	if err := dec.Decode(new(any)); err != io.EOF {
-		fail(w, 400, "send a single JSON object")
-		return false
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		fail(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("The complete JSON request exceeds the %d KiB limit. Reduce its size and try again.", tooLarge.Limit/1024))
+	} else {
+		fail(w, http.StatusBadRequest, message)
 	}
-	return true
+	return false
 }
 func jsonResponse(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

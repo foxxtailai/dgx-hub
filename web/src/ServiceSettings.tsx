@@ -12,6 +12,7 @@ const presets = {
 };
 type Preset = keyof typeof presets;
 const freshButton = (): ActionButton => ({ svg: '', color: '', hidden: false, confirm_before_run: false });
+// User SVG is untrusted. Use this URL only in an image or CSS mask, never as inline markup or an embedded document.
 export const svgURL = (svg: string) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 
 export function settingsFor(settings?: ServiceSettings): ServiceSettings {
@@ -33,6 +34,7 @@ function ButtonFields({ value, fallback, onChange }: {
   value: ActionButton; fallback: Preset; onChange: (patch: Partial<ActionButton>) => void;
 }) {
   const [custom, setCustom] = useState(Boolean(value.svg && !Object.values(presets).includes(value.svg)));
+  const [customSVG, setCustomSVG] = useState(custom ? value.svg : '');
   const selected = Object.entries(presets).find(([, svg]) => svg === value.svg)?.[0] || fallback;
   return <>
     <div className="button-appearance">
@@ -40,7 +42,8 @@ function ButtonFields({ value, fallback, onChange }: {
       <label className="field">{t.buttonIcon}<select value={custom ? 'custom' : selected} onChange={event => {
         const choice = event.target.value;
         setCustom(choice === 'custom');
-        if (choice !== 'custom') onChange({ svg: presets[choice as Preset] });
+        if (custom) setCustomSVG(value.svg);
+        onChange({ svg: choice === 'custom' ? customSVG : presets[choice as Preset] });
       }}>{Object.entries(t.iconPresets).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
       <label className="field">{t.iconColor}<input type="color" value={value.color || '#b2f28a'} onChange={event => onChange({ color: event.target.value })} /></label>
     </div>

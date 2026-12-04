@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { settingsFor } from '../src/ServiceSettings';
 import App from '../src/App';
 import { api, getSession } from '../src/api';
 import type { Action, ActionRun, Metrics, Node, Service } from '../src/types';
@@ -94,13 +95,19 @@ it('saves a service-specific action, hides Open and confirms the command on the 
   fireEvent.click(dialog.getByRole('button', { name: /Create action/ }));
   const editor = within(dialog.getByLabelText('Action name').closest('details')!);
   fireEvent.change(editor.getByLabelText('Action name'), { target: { value: 'Restart notebook' } });
-  fireEvent.change(editor.getByLabelText('Button icon'), { target: { value: 'restart' } });
+  const selectIcon = (icon: string) => fireEvent.change(editor.getByLabelText('Button icon'), { target: { value: icon } });
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="8"/></svg>';
+  selectIcon('custom');
+  fireEvent.change(editor.getByLabelText('Custom SVG'), { target: { value: svg } });
+  selectIcon('restart');
+  selectIcon('custom');
+  expect((editor.getByLabelText('Custom SVG') as HTMLTextAreaElement).value).toBe(svg);
   fireEvent.change(editor.getByLabelText('Icon color'), { target: { value: '#abcdef' } });
   fireEvent.change(editor.getByLabelText('Command'), { target: { value: 'restart-notebook' } });
   fireEvent.click(editor.getByLabelText('Ask for confirmation before running'));
   fireEvent.click(dialog.getByRole('button', { name: 'Save changes' })); await settle();
   expect(savedService.settings).toMatchObject({ open: { hidden: true }, check_command: 'check-notebook', interval_seconds: 5,
-    actions: [{ svg: expect.stringContaining('<svg'), color: '#abcdef', name: 'Restart notebook', confirm_before_run: true }] });
+    actions: [{ svg, color: '#abcdef', name: 'Restart notebook', confirm_before_run: true }] });
   expect(screen.queryByRole('link', { name: 'Open Notebook' })).toBeNull();
   expect(screen.getByText('Active')).toBeTruthy();
   const confirm = await open('Restart notebook');
@@ -112,6 +119,17 @@ it('saves a service-specific action, hides Open and confirms the command on the 
 });
 
 describe('dashboard polling', () => {
+  it.each([[1, 3000], [90, 90_000]])('uses the activity schedule for a %i-second probe', async (interval, delay) => {
+    savedService.settings = { ...settingsFor(), check_command: 'probe', interval_seconds: interval };
+    const activityCalls = () => requests.filter(request => request.path === '/api/service-activity').length;
+    render(<App />); await settle();
+    expect(activityCalls()).toBe(1);
+    await advance(delay - 1);
+    expect(activityCalls()).toBe(1);
+    await advance(1);
+    expect(activityCalls()).toBe(2);
+  });
+
   it('keeps both sensor slots visible when one sensor is unavailable', async () => {
     metric = { ...metric, temperature_c: null, power_w: 0, errors: { temperature: 'Not supported' } };
     render(<App />); await settle();

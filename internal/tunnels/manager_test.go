@@ -94,6 +94,16 @@ func urlPort(t *testing.T, raw string) int {
 	return port
 }
 
+func TestOpenTunnelRequiresFreshConfigAfterProbe(t *testing.T) {
+	m, count := fakeManager(t)
+	node, service := fixture()
+	changed := fmt.Errorf("forwarding settings changed")
+	m.checkConfig = func(context.Context, string) error { return changed }
+	if _, err := m.Ensure(t.Context(), node, service); err != changed || count.Load() != 0 {
+		t.Fatalf("new tunnel started without a fresh check: %v, starts=%d", err, count.Load())
+	}
+}
+
 func TestConcurrentOpenOfSameServiceReusesOneProcess(t *testing.T) {
 	m, count := fakeManager(t)
 	node, service := fixture()

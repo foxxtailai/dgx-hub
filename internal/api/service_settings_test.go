@@ -2,13 +2,17 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"dgx-hub/internal/model"
+	"dgx-hub/internal/storage"
 )
 
 func savedService(t *testing.T, s *Server, n model.Node, settings model.ServiceSettings) model.Service {
@@ -41,6 +45,9 @@ func TestServiceActionsAreScopedAndConfirmed(t *testing.T) {
 	}
 	if w := request(s, "GET", "/services/"+service.ID+"/open?token="+s.launch, "", false); w.Code != 409 {
 		t.Fatal(w.Code)
+	}
+	if w := request(s, "GET", "/services/"+service.ID+"/open?token="+s.launch+"&confirmed=1", "", false); w.Code != 303 || w.Header().Get("Location") != "http://127.0.0.1:45678/" {
+		t.Fatal(w.Code, w.Body.String())
 	}
 	for _, tc := range []struct {
 		path, body string
@@ -150,4 +157,45 @@ func TestActivityFollowsSavedCommandAndInterval(t *testing.T) {
 		t.Fatal("disabled probe still running")
 	}
 	want("")
+}
+
+func TestLegacyServicePatchKeepsOpen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE nodes (id TEXT PRIMARY KEY, name TEXT, ssh_target TEXT, data_path TEXT);
+		INSERT INTO nodes VALUES ('station','Station','station','');
+		CREATE TABLE services (id TEXT PRIMARY KEY, name TEXT, node_id TEXT REFERENCES nodes(id), remote_host TEXT, remote_port INTEGER, scheme TEXT, path TEXT);
+		INSERT INTO services VALUES ('old','Notebook','station','localhost',8000,'http','/');`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	s := New(store, fakeMetrics{}, &fakeTunnels{}, "127.0.0.1:8787", nil, "test")
+	defer s.Close()
+	w := request(s, "PATCH", "/api/services/old", `{"name":"Renamed"}`, true)
+	got, err := store.Service("old")
+	if w.Code != 200 || err != nil || got.Name != "Renamed" || got.Settings.IntervalSeconds != 30 || got.Settings.Open.Hidden {
+		t.Fatal(w.Code, got, err)
+	}
+	if w := request(s, "GET", "/services/old/open?token="+s.launch, "", false); w.Code != 303 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestServiceBodyLimit(t *testing.T) {
+	s, _ := setup(t)
+	for _, body := range []string{`{"name":"` + strings.Repeat("a", 2<<20) + `"}`, "{}" + strings.Repeat(" ", 2<<20)} {
+		w := request(s, "POST", "/api/services", body, true)
+		if w.Code != 413 || !strings.Contains(w.Body.String(), "2048 KiB") {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
 }

@@ -7,9 +7,9 @@ import (
 
 func TestActionArgsPreserveTrustAndIsolateCommand(t *testing.T) {
 	command := "printf '%s\\n' \"$HOME\"\r\ncd /tmp; echo 'Привет 世界'; echo literal"
-	args := ActionArgs("chosen-node", command)
+	args := actionArgs(commandSessionArgs(true), "chosen-node", command)
 	joined := strings.Join(args[:len(args)-2], " ")
-	for _, option := range []string{"-T", "BatchMode=yes", "StrictHostKeyChecking=yes", "ControlMaster=no", "ControlPath=none", "ControlPersist=no", "PermitLocalCommand=no", "ForwardAgent=no", "ClearAllForwardings=yes", "ServerAliveInterval=5", "ServerAliveCountMax=2"} {
+	for _, option := range []string{"-T", "BatchMode=yes", "StrictHostKeyChecking=yes", "ControlMaster=no", "ControlPath=none", "ControlPersist=no", "PermitLocalCommand=no", "ForwardAgent=no", "ForkAfterAuthentication=no", "StdinNull=no", "SessionType=default", "ClearAllForwardings=yes", "ServerAliveInterval=5", "ServerAliveCountMax=2"} {
 		if !strings.Contains(joined, option) {
 			t.Errorf("missing %s in %v", option, args)
 		}

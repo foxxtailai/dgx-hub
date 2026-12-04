@@ -14,8 +14,8 @@ import (
 var serviceActionID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 var iconColor = regexp.MustCompile(`^#[a-fA-F0-9]{6}$`)
 
-// Icons are rendered only as isolated SVG images. Check the document shape so
-// malformed input fails in the editor instead of leaving an invisible button.
+// validIcon checks document shape only. The stored SVG is untrusted markup.
+// Render it only as an image or CSS mask, never inline or in an embedded document.
 func validIcon(svg string) bool {
 	if svg == "" {
 		return true

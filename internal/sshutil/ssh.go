@@ -127,8 +127,15 @@ func (e *Error) Error() string { return e.Message }
 // forwards, so inherited forwarding or automatic detachment is not accepted.
 // Inspecting -G avoids passing newer options to older Windows OpenSSH clients.
 func ValidateBackgroundConfig(ctx context.Context, target string) error {
+	_, err := inspectBackgroundConfig(ctx, target)
+	return err
+}
+
+// The bool reports whether this client understands all three newer options
+// needed to pin command sessions to the foreground between config inspections.
+func inspectBackgroundConfig(ctx context.Context, target string) (bool, error) {
 	if err := ValidateTarget(target); err != nil {
-		return err
+		return false, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -139,15 +146,16 @@ func ValidateBackgroundConfig(ctx context.Context, target string) error {
 			err = ctx.Err()
 		}
 		code, message := ClassifyError(err, stderr)
-		return &Error{Code: code, Message: message}
+		return false, &Error{Code: code, Message: message}
 	}
 	if len(out) >= 64*1024 {
-		return &Error{Code: "ssh_config_error", Message: "Effective SSH configuration is too large to validate safely. Use a smaller dedicated SSH alias for DGX Hub."}
+		return false, &Error{Code: "ssh_config_error", Message: "Effective SSH configuration is too large to validate safely. Use a smaller dedicated SSH alias for DGX Hub."}
 	}
 	return parseBackgroundConfig(out)
 }
 
-func parseBackgroundConfig(output string) error {
+func parseBackgroundConfig(output string) (bool, error) {
+	var fork, stdin, session bool
 	foundHost := false
 	scanner := bufio.NewScanner(strings.NewReader(output))
 	for scanner.Scan() {
@@ -160,28 +168,31 @@ func parseBackgroundConfig(output string) error {
 		case "hostname":
 			foundHost = true
 		case "localforward", "remoteforward", "dynamicforward":
-			return &Error{Code: "ssh_config_error", Message: "SSH setup required: this target inherits " + fields[0] + ". Create a clean SSH alias for DGX Hub without LocalForward, RemoteForward, or DynamicForward entries; DGX Hub manages its own loopback-only tunnels."}
+			return false, &Error{Code: "ssh_config_error", Message: "SSH setup required: this target inherits " + fields[0] + ". Create a clean SSH alias for DGX Hub without LocalForward, RemoteForward, or DynamicForward entries; DGX Hub manages its own loopback-only tunnels."}
 		case "forkafterauthentication":
+			fork = true
 			if value == "yes" {
-				return &Error{Code: "ssh_config_error", Message: "SSH setup required: ForkAfterAuthentication must be disabled for this target. Use a clean SSH alias so DGX Hub can own and stop its background SSH processes."}
+				return false, &Error{Code: "ssh_config_error", Message: "SSH setup required: ForkAfterAuthentication must be disabled for this target. Use a clean SSH alias so DGX Hub can own and stop its background SSH processes."}
 			}
 		case "stdinnull":
+			stdin = true
 			if value == "yes" {
-				return &Error{Code: "ssh_config_error", Message: "SSH setup required: StdinNull must be disabled for this target because DGX Hub sends fixed telemetry input over SSH."}
+				return false, &Error{Code: "ssh_config_error", Message: "SSH setup required: StdinNull must be disabled for this target because DGX Hub sends fixed telemetry input over SSH."}
 			}
 		case "sessiontype":
+			session = true
 			if value != "default" {
-				return &Error{Code: "ssh_config_error", Message: "SSH setup required: use the default SessionType for this target so DGX Hub can run its fixed monitoring commands."}
+				return false, &Error{Code: "ssh_config_error", Message: "SSH setup required: use the default SessionType for this target so DGX Hub can run its fixed monitoring commands."}
 			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return &Error{Code: "ssh_config_error", Message: "Could not read the effective SSH configuration: " + err.Error()}
+		return false, &Error{Code: "ssh_config_error", Message: "Could not read the effective SSH configuration: " + err.Error()}
 	}
 	if !foundHost {
-		return &Error{Code: "ssh_config_error", Message: "OpenSSH did not return a valid effective configuration. Check the selected SSH target and OpenSSH Client installation."}
+		return false, &Error{Code: "ssh_config_error", Message: "OpenSSH did not return a valid effective configuration. Check the selected SSH target and OpenSSH Client installation."}
 	}
-	return nil
+	return fork && stdin && session, nil
 }
 
 func ClassifyError(err error, stderr string) (string, string) {
@@ -293,13 +304,14 @@ func ProbeTCP(ctx context.Context, target, host string, port int) error {
 	if port < 1 || port > 65535 {
 		return errors.New("remote port must be between 1 and 65535")
 	}
-	if err := ValidateBackgroundConfig(ctx, target); err != nil {
+	args, err := CommandSessionArgs(ctx, target)
+	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 9*time.Second)
 	defer cancel()
 	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
-	args := append(BaseArgs(), "-o", "ClearAllForwardings=yes", target, "sh -c "+ShellQuote(tcpProbeScript))
+	args = append(args, target, "sh -c "+ShellQuote(tcpProbeScript))
 	_, stderr, err := Run(ctx, args, strings.NewReader(fmt.Sprintf("%s\n%d\n", host, port)))
 	if err != nil {
 		if ctx.Err() != nil {

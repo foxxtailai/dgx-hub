@@ -27,11 +27,11 @@ type Collector struct {
 	nodes       map[string]*nodeState
 	slots       chan struct{}
 	run         func(context.Context, []string, io.Reader) (string, string, error)
-	checkConfig func(context.Context, string) error
+	sessionArgs func(context.Context, string) ([]string, error)
 }
 
 func New() *Collector {
-	return &Collector{nodes: make(map[string]*nodeState), slots: make(chan struct{}, 4), run: sshutil.Run, checkConfig: sshutil.ValidateBackgroundConfig}
+	return &Collector{nodes: make(map[string]*nodeState), slots: make(chan struct{}, 4), run: sshutil.Run, sessionArgs: sshutil.CommandSessionArgs}
 }
 func empty(id string) model.Metrics {
 	return model.Metrics{NodeID: id, Status: "connecting", Disks: []model.Disk{}, ConnectX: emptyConnectX(), Errors: map[string]string{}}
@@ -110,13 +110,14 @@ func (c *Collector) Poll(ctx context.Context, node model.Node) model.Metrics {
 	if err := sshutil.ValidateTarget(node.SSHTarget); err != nil {
 		return c.failed(s, node.ID, err, err.Error())
 	}
-	if err := c.checkConfig(ctx, node.SSHTarget); err != nil {
+	args, err := c.sessionArgs(ctx, node.SSHTarget)
+	if err != nil {
 		return c.failed(s, node.ID, err, "")
 	}
 	if strings.ContainsAny(node.DataPath, "\x00\r\n") || (node.DataPath != "" && !strings.HasPrefix(node.DataPath, "/")) {
 		return c.failed(s, node.ID, errors.New("data path must be an absolute Linux path without control characters"), "")
 	}
-	args := append(sshutil.BaseArgs(), "-o", "ClearAllForwardings=yes", node.SSHTarget, "sh -c "+sshutil.ShellQuote(metricsScript))
+	args = append(args, node.SSHTarget, "sh -c "+sshutil.ShellQuote(metricsScript))
 	targets := c.connectXTargets(node.ID, time.Now())
 	out, stderr, err := c.run(ctx, args, strings.NewReader(node.DataPath+"\n"+targets))
 	if err != nil {
