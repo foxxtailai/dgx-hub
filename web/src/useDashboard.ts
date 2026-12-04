@@ -14,6 +14,7 @@ export function useDashboard(paused: boolean) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [connectionError, setConnectionError] = useState('');
+  const [activityRevision, setActivityRevision] = useState(0);
   const [revision, setRevision] = useState(0);
   const currentNodes = useRef<Node[]>([]);
   const configurationRequired = useRef(true);
@@ -94,6 +95,7 @@ export function useDashboard(paused: boolean) {
     return stop;
   }, [paused, revision]);
 
+  const refreshActivity = useCallback(() => setActivityRevision(value => value + 1), []);
   // The API returns all cached readings in one response. Only a change to the
   // monitoring configuration should reset the clock when services are reloaded.
   const activitySchedule = useMemo(() => JSON.stringify(services
@@ -126,7 +128,7 @@ export function useDashboard(paused: boolean) {
     }
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [activitySchedule, paused, revision]);
+  }, [activitySchedule, paused, revision, activityRevision]);
 
-  return { nodes, services, activity, metrics, session, loading, refreshing, connectionError, refresh, pause };
+  return { nodes, services, activity, metrics, session, loading, refreshing, connectionError, refresh, refreshActivity, pause };
 }

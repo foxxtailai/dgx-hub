@@ -1,22 +1,27 @@
+import { useState } from 'react';
 import { Icon } from './Icon';
 import { NodeName } from './NodeName';
 import { ButtonIcon, settingsFor, svgURL } from './ServiceSettings';
 import { t } from './strings';
 import type { Activity, Node, Service, ServiceAction } from './types';
 
-export function openURL(service: Service, token: string) {
+function openURL(service: Service, token: string) {
   return `/services/${encodeURIComponent(service.id)}/open?token=${encodeURIComponent(token)}`;
 }
 
 interface TileProps {
   service: Service; node?: Node; token?: string; activity?: Activity; online: boolean; busy: boolean;
-  onEdit: () => void; onConfirmOpen: () => void; onAction: (action: ServiceAction) => void;
+  onEdit: () => void; onAction: (action: ServiceAction, confirmed: boolean) => void;
 }
 
-export function ServiceTile({ service, node, token, activity, online, busy, onEdit, onConfirmOpen, onAction }: TileProps) {
+export function ServiceTile({ service, node, token, activity, online, busy, onEdit, onAction }: TileProps) {
+  const [confirmID, setConfirmID] = useState<string>();
   const settings = settingsFor(service.settings);
   const status = settings.check_command ? activity || 'pending' : 'disabled';
   const openLabel = `${t.open} ${service.name}`;
+  const visibleActions = settings.actions.filter(action => !action.hidden);
+  const confirmingOpen = confirmID === 'open' && token && !settings.open.hidden && settings.open.confirm_before_run;
+  const confirmingAction = visibleActions.find(action => action.id === confirmID && action.confirm_before_run);
   const openIcon = <ButtonIcon button={settings.open} fallback="open" />;
   return <article className="service-tile" aria-label={service.name}>
     <div className="service-tile-settings">
@@ -27,9 +32,32 @@ export function ServiceTile({ service, node, token, activity, online, busy, onEd
       <div className="tile-buttons">
         {!settings.open.hidden && (token && !settings.open.confirm_before_run
           ? <a className="icon-button" href={openURL(service, token)} target="_blank" rel="noopener noreferrer" title={openLabel} aria-label={openLabel}>{openIcon}</a>
-          : <button className="icon-button" disabled={!token} onClick={onConfirmOpen} title={openLabel} aria-label={openLabel}>{openIcon}</button>)}
-        {settings.actions.filter(action => !action.hidden).map(action => <button key={action.id} className="icon-button" disabled={!online || busy} title={online ? action.name : t.offlineAction} aria-label={action.name} onClick={() => onAction(action)}><ButtonIcon button={action} fallback="start" /></button>)}
+          : <button className="icon-button" disabled={!token} onClick={() => setConfirmID(confirmID === 'open' ? undefined : 'open')} title={openLabel} aria-label={openLabel}>{openIcon}</button>)}
+        {visibleActions.map(action => <button key={action.id} className="icon-button" disabled={!online || busy} title={!online ? t.offlineAction : busy ? t.nodeActionBusy : action.name} aria-label={action.name} onClick={() => {
+          if (action.confirm_before_run) {
+            setConfirmID(confirmID === action.id ? undefined : action.id);
+          } else {
+            setConfirmID(undefined);
+            onAction(action, false);
+          }
+        }}><ButtonIcon button={action} fallback="start" /></button>)}
       </div>
+      {confirmingOpen && <div className="tile-confirmation">
+        <p>{t.openConfirm}</p>
+        <button type="button" className="button button-quiet" onClick={() => setConfirmID(undefined)}>{t.cancel}</button>
+        <a className="button button-primary" href={openURL(service, token) + '&confirmed=1'} target="_blank" rel="noopener noreferrer" onClick={() => setConfirmID(undefined)}>{t.open}</a>
+      </div>}
+      {confirmingAction && <div className="tile-confirmation">
+        <p>{t.confirmRun}</p>
+        <details><summary>{confirmingAction.name}</summary>
+          <ol className="action-confirm-steps">{confirmingAction.steps.map((step, index) => <li key={index}><pre className="action-command-preview">{step.command}</pre></li>)}</ol>
+        </details>
+        <button type="button" className="button button-quiet" onClick={() => setConfirmID(undefined)}>{t.cancel}</button>
+        <button type="button" className="button button-primary" disabled={!online || busy} onClick={() => {
+          setConfirmID(undefined);
+          onAction(confirmingAction, true);
+        }}>{t.run}</button>
+      </div>}
     </div>
     <div className="service-tile-art">
       <span className={`activity activity-${status}`} role="img" aria-label={t.activity[status]} title={t.activity[status]} />

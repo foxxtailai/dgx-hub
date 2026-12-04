@@ -63,6 +63,11 @@
 .activity-unknown { color: #ffad70; }
 .tile-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .tile-buttons .icon-button { width: 30px; height: 30px; border: 1px solid var(--border); }
+.tile-confirmation { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; }
+.tile-confirmation p, .tile-confirmation details { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
+.tile-confirmation summary { cursor: pointer; color: var(--muted); }
+.tile-confirmation ol { max-height: 160px; overflow: auto; }
+.tile-confirmation .button { min-height: 28px; padding: 4px 8px; }
 .service-form-footer { flex-wrap: wrap; }
 .service-form-footer .delete-service { margin-right: auto; }
 .service-button-icon { display: inline-block; width: 17px; height: 17px; flex: none; mask: center / contain no-repeat; }

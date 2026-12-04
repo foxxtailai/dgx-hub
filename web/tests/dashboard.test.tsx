@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { settingsFor } from '../src/ServiceSettings';
 import App from '../src/App';
 import { api, getSession } from '../src/api';
-import type { Action, ActionRun, Metrics, Node, Service } from '../src/types';
+import type { Action, ActionRun, Activity, Metrics, Node, Service } from '../src/types';
 
 vi.mock('../src/api', () => ({ api: vi.fn(), getSession: vi.fn() }));
 const node: Node = { id: 'node', name: 'Elly', color: 'green', ssh_target: 'elly', data_path: '' };
@@ -19,6 +19,7 @@ let nextMetric: Promise<Metrics> | undefined;
 let nextNodes: Promise<{ nodes: Node[] }> | undefined;
 let savedService: Service;
 let serviceDeleted: boolean;
+let serviceActivity: Activity;
 const metricsCalls = () => requests.filter(request => request.path.endsWith('/metrics'));
 const configCalls = () => requests.filter(request => ['/api/nodes', '/api/services'].includes(request.path));
 const settle = () => act(async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); });
@@ -38,17 +39,17 @@ async function open(name: string) {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
-  requests = []; metric = { ...initialMetrics }; runs = []; nextMetric = undefined; nextNodes = undefined; savedService = { ...service }; serviceDeleted = false;
+  requests = []; metric = { ...initialMetrics }; runs = []; nextMetric = undefined; nextNodes = undefined; savedService = { ...service }; serviceDeleted = false; serviceActivity = 'active';
   vi.mocked(getSession).mockResolvedValue({ csrf_token: 'csrf', launch_token: 'launch', version: 'test' });
   vi.mocked(api).mockImplementation(async (path, method = 'GET', body, signal) => {
     requests.push({ path, signal });
     if (path === '/api/nodes') { const result = nextNodes; nextNodes = undefined; return result || { nodes: [node] }; }
     if (path === '/api/services') return { services: serviceDeleted ? [] : [savedService] };
     if (path === '/api/services/service' && method === 'DELETE') { serviceDeleted = true; return; }
-    if (path === '/api/service-activity') return { [service.id]: 'active' };
+    if (path === '/api/service-activity') return { [service.id]: serviceActivity };
     if (path.startsWith('/api/services/service/actions/') && method === 'POST') {
       runs = [{ id: 'run', action_id: 'service:service:restart', action_name: 'Restart notebook', node_id: node.id,
-        node_name: node.name, status: 'success', started_at: new Date().toISOString(), duration_ms: 0, error: '', steps: [] }];
+        node_name: node.name, status: 'running', started_at: new Date().toISOString(), duration_ms: 0, error: '', steps: [] }];
       return runs[0];
     }
     if (path.endsWith('/metrics')) { const result = nextMetric; nextMetric = undefined; return result || metric; }
@@ -56,6 +57,7 @@ beforeEach(() => {
     if (path.endsWith('/check')) return { ok: true, code: 'ok', message: 'Ready', steps: [] };
     if (path === '/api/actions') return { actions: [action] };
     if (path.startsWith('/api/action-runs?')) return { runs };
+    if (path === '/api/action-runs/run?status_only=1') return { status: runs[0].status };
     if (path === '/api/action-runs/run') return runs[0];
     if (path === '/api/action-runs/run/cancel') { runs = [{ ...runs[0], status: 'cancelled' }]; return runs[0]; }
     throw new Error(`Unexpected request: ${method} ${path}`);
@@ -119,7 +121,7 @@ it('saves a service-specific action, hides Open and confirms the command on the 
   expect(screen.getByRole('link', { name: 'Open Notebook' }).getAttribute('href')).toContain('token=launch');
   const dialog = await open('Edit Notebook');
   fireEvent.change(dialog.getByLabelText(/Check command/), { target: { value: 'check-notebook' } });
-  fireEvent.change(dialog.getByLabelText('Polling interval (seconds)'), { target: { value: '5' } });
+  fireEvent.change(dialog.getByLabelText('Polling interval (seconds)'), { target: { value: '3600' } });
   fireEvent.click(dialog.getByText('Open', { selector: 'summary' }));
   fireEvent.click(dialog.getByLabelText('Show on tile'));
   fireEvent.click(dialog.getByRole('button', { name: /Create action/ }));
@@ -136,18 +138,53 @@ it('saves a service-specific action, hides Open and confirms the command on the 
   fireEvent.change(editor.getByLabelText('Command'), { target: { value: 'restart-notebook' } });
   fireEvent.click(editor.getByLabelText('Ask for confirmation before running'));
   fireEvent.click(dialog.getByRole('button', { name: 'Save changes' })); await settle();
-  expect(savedService.settings).toMatchObject({ open: { hidden: true }, check_command: 'check-notebook', interval_seconds: 5,
+  expect(savedService.settings).toMatchObject({ open: { hidden: true }, check_command: 'check-notebook', interval_seconds: 3600,
     actions: [{ svg, color: '#abcdef', name: 'Restart notebook', confirm_before_run: true }] });
   expect(screen.queryByRole('link', { name: 'Open Notebook' })).toBeNull();
   const status = screen.getByRole('img', { name: 'Active' });
   expect(status.title).toBe('Active');
   expect(screen.queryByText('Active')).toBeNull();
-  const confirm = await open('Restart notebook');
-  expect(confirm.getByText('restart-notebook')).toBeTruthy();
+  const tile = within(screen.getByRole('article', { name: 'Notebook' }));
+  fireEvent.click(tile.getByRole('button', { name: 'Restart notebook' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(tile.getByText('Run this action?')).toBeTruthy();
+  expect(tile.getByText('restart-notebook')).toBeTruthy();
   expect(requests.filter(request => request.path.endsWith('/runs'))).toHaveLength(0);
-  fireEvent.click(confirm.getByRole('button', { name: 'Run' })); await settle();
-  expect(api).toHaveBeenCalledWith(`/api/services/service/actions/${savedService.settings?.actions[0].id}/runs`, 'POST', { confirmed: true });
-  expect(screen.getByText('Run details')).toBeTruthy();
+  fireEvent.click(tile.getByRole('button', { name: 'Run' })); await settle();
+  expect(api).toHaveBeenCalledWith(`/api/services/service/actions/${savedService.settings?.actions[0].id}/runs`, 'POST', { confirmed: true }, expect.any(AbortSignal));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect((tile.getByRole('button', { name: 'Restart notebook' }) as HTMLButtonElement).disabled).toBe(true);
+
+  const activityCalls = () => requests.filter(request => request.path === '/api/service-activity').length;
+  const before = activityCalls();
+  await advance(500);
+  expect(activityCalls()).toBe(before);
+  runs[0].status = 'success';
+  serviceActivity = 'pending';
+  await advance(500);
+  expect(activityCalls()).toBe(before + 1);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(tile.getByRole('img', { name: 'Checking…' })).toBeTruthy();
+  expect(screen.getByText('Restart notebook · Success')).toBeTruthy();
+
+  serviceActivity = 'inactive';
+  await advance(3000);
+  expect(tile.getByRole('img', { name: 'Inactive' })).toBeTruthy();
+});
+
+it('starts a service action directly when confirmation is disabled', async () => {
+  savedService.settings = { ...settingsFor(), actions: [{
+    id: 'restart', name: 'Restart notebook', steps: action.steps, svg: '', color: '',
+    hidden: false, confirm_before_run: false,
+  }] };
+  render(<App />); await settle();
+  fireEvent.click(screen.getByRole('button', { name: 'Restart notebook' })); await settle();
+  expect(api).toHaveBeenCalledWith('/api/services/service/actions/restart/runs', 'POST', { confirmed: false }, expect.any(AbortSignal));
+  runs[0].status = 'failed';
+  await advance(500);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByText('Run this action?')).toBeNull();
+  expect(screen.getByRole('alert').textContent).toContain('Restart notebook · Failed');
 });
 
 describe('dashboard polling', () => {
