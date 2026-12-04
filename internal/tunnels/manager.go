@@ -185,7 +185,9 @@ func (m *Manager) ensure(ctx context.Context, node model.Node, service model.Ser
 		m.mu.Unlock()
 		existing = nil
 	}
-	if !probeEndpoint && existing == nil {
+	// A new forward uses the current SSH configuration. The command-only
+	// endpoint probe may reuse a check because it clears all forwards.
+	if existing == nil {
 		if err := m.checkConfig(ctx, node.SSHTarget); err != nil {
 			return nil, err
 		}

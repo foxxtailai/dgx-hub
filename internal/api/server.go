@@ -47,7 +47,10 @@ type Server struct {
 	assets                              fs.FS
 	mux                                 *http.ServeMux
 	configMu                            sync.RWMutex
-	autoTunnelContext                   context.Context
+	workerContext                       context.Context
+	checks                              map[string]*activityCheck
+	probeSlots                          chan struct{}
+	probe                               func(context.Context, string, string, io.Writer, io.Writer) (*int, error)
 	launchMu                            sync.Mutex
 	launches                            map[*pendingLaunch]struct{}
 	queue                               chan string
@@ -65,6 +68,9 @@ const contentPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; 
 
 func New(store *storage.Store, metrics Collector, tunnels TunnelManager, host string, assets fs.FS, version string) *Server {
 	s := &Server{store: store, metrics: metrics, tunnels: tunnels, host: host, origin: "http://" + host, csrf: token(), launch: token(), version: version, assets: assets, mux: http.NewServeMux(), queue: make(chan string, 128), launches: make(map[*pendingLaunch]struct{}), check: sshutil.Check, terminal: platform.LaunchTerminal}
+	s.checks = make(map[string]*activityCheck)
+	s.probeSlots = make(chan struct{}, 4)
+	s.probe = sshutil.RunAction
 	s.actions = actions.New(store, nil)
 	s.routes()
 	return s
@@ -117,6 +123,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/nodes/{id}/metrics", s.nodeMetrics)
 	s.mux.HandleFunc("POST /api/nodes/{id}/check", s.checkNode)
 	s.mux.HandleFunc("POST /api/nodes/{id}/terminal", s.nodeTerminal)
+	s.mux.HandleFunc("GET /api/service-activity", s.serviceActivity)
 	s.mux.HandleFunc("GET /api/services", s.listServices)
 	s.mux.HandleFunc("POST /api/services", s.createService)
 	s.mux.HandleFunc("PATCH /api/services/{id}", s.updateService)
@@ -161,13 +168,13 @@ func (s *Server) Start(ctx context.Context) {
 		}
 	}()
 	s.configMu.Lock()
-	s.autoTunnelContext = ctx
-	s.startAutoTunnels("")
+	s.workerContext = ctx
+	s.startNodeServices("")
 	s.configMu.Unlock()
 }
 func (s *Server) Wait() {
 	s.configMu.Lock()
-	s.autoTunnelContext = nil
+	s.workerContext = nil
 	s.configMu.Unlock()
 	s.wg.Wait()
 }
@@ -240,7 +247,7 @@ func (s *Server) updateNode(w http.ResponseWriter, r *http.Request) {
 		s.cancelLaunches(id, "")
 		s.actions.CancelNode(id)
 		s.tunnels.CloseNode(id)
-		s.startAutoTunnels(id)
+		s.startNodeServices(id)
 		s.metrics.Remove(id)
 		s.schedule(id)
 	}
@@ -256,6 +263,7 @@ func (s *Server) deleteNode(w http.ResponseWriter, r *http.Request) {
 	s.cancelLaunches(id, "")
 	s.actions.CancelNode(id)
 	s.tunnels.CloseNode(id)
+	s.stopNodeChecks(id)
 	s.metrics.Remove(id)
 	w.WriteHeader(204)
 }
@@ -328,7 +336,7 @@ func (s *Server) listServices(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) createService(w http.ResponseWriter, r *http.Request) {
 	var v model.Service
-	if !decode(w, r, &v) {
+	if !decodeLimit(w, r, &v, 2<<20) {
 		return
 	}
 	if err := validation.Service(&v); err != nil {
@@ -347,6 +355,7 @@ func (s *Server) createService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.startAutoTunnel(n, v)
+	s.startCheck(n, v)
 	jsonResponse(w, 201, v)
 }
 func (s *Server) updateService(w http.ResponseWriter, r *http.Request) {
@@ -357,8 +366,19 @@ func (s *Server) updateService(w http.ResponseWriter, r *http.Request) {
 	if handleError(w, err) {
 		return
 	}
-	if !decode(w, r, &v) {
+	oldNodeID, oldCommand, oldInterval := v.NodeID, v.Settings.CheckCommand, v.Settings.IntervalSeconds
+	oldTransport := tunnelConfig(v)
+	// PATCH preserves omitted service fields. When supplied, settings are one
+	// complete definition, so decoding a new action cannot inherit old steps.
+	input := struct {
+		*model.Service
+		Settings *model.ServiceSettings `json:"settings"`
+	}{Service: &v}
+	if !decodeLimit(w, r, &input, 2<<20) {
 		return
+	}
+	if input.Settings != nil {
+		v.Settings = *input.Settings
 	}
 	v.ID = id
 	if err = validation.Service(&v); err != nil {
@@ -374,18 +394,32 @@ func (s *Server) updateService(w http.ResponseWriter, r *http.Request) {
 	if handleError(w, err) {
 		return
 	}
-	s.cancelLaunches("", id)
-	s.tunnels.CloseService(id)
-	s.startAutoTunnel(n, v)
+	if oldNodeID != v.NodeID {
+		s.actions.CancelService(oldNodeID, id)
+	}
+	if oldNodeID != v.NodeID || oldCommand != v.Settings.CheckCommand || oldInterval != v.Settings.IntervalSeconds {
+		s.startCheck(n, v)
+	}
+	if oldTransport != tunnelConfig(v) {
+		s.cancelLaunches("", id)
+		s.tunnels.CloseService(id)
+		s.startAutoTunnel(n, v)
+	}
 	jsonResponse(w, 200, v)
 }
 func (s *Server) deleteService(w http.ResponseWriter, r *http.Request) {
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
 	id := r.PathValue("id")
+	service, err := s.store.Service(id)
+	if handleError(w, err) {
+		return
+	}
 	if handleError(w, s.store.DeleteService(id)) {
 		return
 	}
+	s.stopCheck(id)
+	s.actions.CancelService(service.NodeID, id)
 	s.cancelLaunches("", id)
 	s.tunnels.CloseService(id)
 	w.WriteHeader(204)
@@ -437,6 +471,11 @@ func (s *Server) openService(w http.ResponseWriter, r *http.Request) {
 	v, err := s.store.Service(r.PathValue("id"))
 	if handleError(w, err) {
 		s.configMu.RUnlock()
+		return
+	}
+	if v.Settings.Open.ConfirmBeforeRun && r.URL.Query().Get("confirmed") != "1" {
+		s.configMu.RUnlock()
+		fail(w, 409, "confirm before opening this service")
 		return
 	}
 	n, err := s.store.Node(v.NodeID)
@@ -498,15 +537,23 @@ func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) boo
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		fail(w, 400, "invalid JSON: "+err.Error())
-		return false
+	err := dec.Decode(v)
+	message := "send a single JSON object"
+	if err != nil {
+		message = "invalid JSON: " + err.Error()
+	} else {
+		err = dec.Decode(new(any))
+		if err == io.EOF {
+			return true
+		}
 	}
-	if err := dec.Decode(new(any)); err != io.EOF {
-		fail(w, 400, "send a single JSON object")
-		return false
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		fail(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("The complete JSON request exceeds the %d KiB limit. Reduce its size and try again.", tooLarge.Limit/1024))
+	} else {
+		fail(w, http.StatusBadRequest, message)
 	}
-	return true
+	return false
 }
 func jsonResponse(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

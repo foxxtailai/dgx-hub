@@ -79,5 +79,5 @@ func Service(v *model.Service) error {
 	if err != nil || !strings.HasPrefix(v.Path, "/") || strings.HasPrefix(v.Path, "//") || strings.Contains(v.Path, `\`) || !cleanText(v.Path, 2048) || u.IsAbs() || u.Host != "" {
 		return errors.New("service path must be a local URL path starting with a single slash")
 	}
-	return nil
+	return serviceSettings(&v.Settings)
 }

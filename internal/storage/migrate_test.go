@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"dgx-hub/internal/model"
@@ -43,7 +44,7 @@ func TestLegacyImportIncludesLiveWALAndPreservesOriginal(t *testing.T) {
 	}
 	defer current.Close()
 	got, err := current.Service(v.ID)
-	if err != nil || got != v {
+	if err != nil || !reflect.DeepEqual(got, v) {
 		t.Fatalf("service was lost: %+v %v", got, err)
 	}
 	if original, err := old.Node(n.ID); err != nil || original != n {

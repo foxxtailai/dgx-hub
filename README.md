@@ -40,7 +40,7 @@ Host spark_2
     IdentityFile ~/.ssh/id_ed25519
 ```
 
-Replace these example addresses and usernames with your own. Existing aliases, including configured ports and jump hosts, can be reused. Background operations reject aliases with preconfigured `LocalForward`, `RemoteForward`, or `DynamicForward` directives, automatic SSH detachment, or other settings that prevent managed fixed commands. Use a separate alias without those directives for DGX Hub; its setup check explains the conflict. This keeps every DGX Hub tunnel local and under DGX Hub's control.
+Replace these example addresses and usernames with your own. Existing aliases, including configured ports and jump hosts, can be reused. Background operations reject aliases with preconfigured `LocalForward`, `RemoteForward`, or `DynamicForward` directives, automatic SSH detachment, or other settings that prevent managed fixed commands. Use a separate alias without those directives for DGX Hub; its setup check explains the conflict. Each new tunnel and manual SSH setup check inspects the current configuration. Probes, telemetry and actions reuse a successful inspection for up to one minute when the SSH client can enforce the checked settings on the command line. Older clients are checked on every operation.
 
 Connect once in your ordinary terminal (`ssh spark_1`), compare the host-key fingerprint with a trusted value from the node administrator, and complete initial trust. DGX Hub never turns off host-key checking.
 
@@ -66,7 +66,11 @@ Windows Terminal is preferred and opens an explicit new, visible window with the
 
 Each service records the endpoint **as seen by its SSH node**. Two services on different nodes can use the same remote port. Tunnels bind to `127.0.0.1`. Leave **Fixed local port** blank to allocate a port automatically. With a fixed port, DGX Hub uses that port and reports a connection error if it cannot bind it.
 
-**Auto-start tunnel** starts the tunnel when DGX Hub launches and retries if the SSH connection cannot be established or drops. It is off by default. Saving a service with auto-start enabled starts its tunnel immediately. Editing or deleting a service closes its previous tunnel. Deleting a node also deletes its saved services after confirmation.
+**Auto-start tunnel** starts the tunnel when DGX Hub launches and retries if the SSH connection cannot be established or drops. It is off by default. Saving a service with auto-start enabled starts its tunnel immediately. Changing the endpoint or tunnel settings closes the previous tunnel. Deleting a service also closes its tunnel. Deleting a node also deletes its saved services after confirmation.
+
+Service tiles show the endpoint, node and activity. Use **Edit** to set the tile SVG and configure its buttons. New and existing services have a visible **Open** action by default. Each custom action belongs to this service and runs its ordered SSH steps on the assigned node. Choose an Open, Start, Stop or Restart icon or paste an SVG, select its color, and choose visibility and confirmation. The complete service definition, including all SVGs and commands, must fit within a 2 MiB JSON request. Action results are available in the node’s history.
+
+For an **Activity check**, enter a command such as `systemctl is-active --quiet jupyter.service` and a polling interval in seconds. DGX Hub checks immediately and waits the configured interval between probes while the hub is running. Exit code 0 shows **Active**. Other remote exit codes show **Inactive**, with 255 reserved for SSH failures. A connection error or 15-second timeout shows **Check unavailable**. Clear the command to disable monitoring.
 
 HTTP and HTTPS are supported. DGX Hub does not bypass HTTPS certificate checks, rewrite application URLs, or handle application authentication and WebSocket traffic. HTTPS services must have certificates suitable for the local URL or their own appropriate setup. DGX Hub checks remote TCP reachability and tunnel readiness without interpreting HTTP responses.
 
@@ -103,6 +107,7 @@ Snapshots are saved before execution, at step boundaries, and on completion or n
 - Windows: `%LOCALAPPDATA%\DGXHub\dgx-hub.db` and `dgx-hub.log`.
 - Future Linux backend use: `$XDG_DATA_HOME/dgx-hub`, or `~/.local/share/dgx-hub`.
 - No cloud account, public listener, remote exporter, or new service on a Spark is required.
+- Confirmation prompts help prevent accidental launches. The local listener, request checks and process-local tokens protect access to the API.
 - Only the canonical loopback dashboard URL is accepted. Mutations require same-origin requests and a process-local CSRF token. Service launch links carry a separate temporary token and reject cross-site initiation.
 
 Optional command-line flags:

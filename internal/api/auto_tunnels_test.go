@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"io"
 	"testing"
 	"time"
 
@@ -17,6 +18,11 @@ func TestAutoStartTunnelFollowsSavedSettings(t *testing.T) {
 	service := model.Service{Name: "Web", NodeID: node.ID, RemoteHost: "127.0.0.1", RemotePort: 8080, Scheme: "http", Path: "/"}
 	if _, err = s.store.SaveService(service, true); err != nil {
 		t.Fatal(err)
+	}
+	service.Settings = model.ServiceSettings{CheckCommand: "check", IntervalSeconds: 60}
+	s.probe = func(ctx context.Context, _ string, _ string, _, _ io.Writer) (*int, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
 	}
 	port := 18080
 	service.FixedLocalPort, service.AutoStartTunnel = &port, true
@@ -48,6 +54,11 @@ func TestAutoStartTunnelFollowsSavedSettings(t *testing.T) {
 	waitFor(started, &port)
 
 	path := "/api/services/" + service.ID
+	check := s.checks[service.ID]
+	w := request(s, "PATCH", path, `{"settings":{"check_command":"check","interval_seconds":60,"actions":[{"id":"new","name":"New","steps":[{"command":"date"}]}]}}`, true)
+	if w.Code != 200 || check == nil || s.checks[service.ID] != check || tm.closedService != "" {
+		t.Fatal("action-only edit interrupted a worker", w.Code, w.Body.String())
+	}
 	if w := request(s, "PATCH", path, `{"fixed_local_port":0}`, true); w.Code != 400 {
 		t.Fatal(w.Code, w.Body.String())
 	}

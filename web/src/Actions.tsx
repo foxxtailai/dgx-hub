@@ -1,23 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { ActionSteps, freshStep } from './ActionSteps';
 import { api } from './api';
 import { Modal } from './Modal';
 import { NodeName } from './NodeName';
 import { t } from './strings';
-import type { Action, ActionInput, ActionRun, ActionStep, Node } from './types';
+import type { Action, ActionInput, ActionRun, Node } from './types';
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : t.requestFailed;
-const freshStep = (): ActionStep => ({ name: '', command: '', timeout_seconds: 60, on_error: 'stop' });
 const elapsed = (duration: number, started?: string, running = false) => `${((running && started ? Math.max(0, Date.now() - new Date(started).getTime()) : duration) / 1000).toFixed(1)} s`;
 const statusLabel = (status: string) => t.actionStatuses[status] || status;
 
 function ActionForm({ action, node, nodes, onSave, onBack }: { action?: Action; node: Node; nodes: Node[]; onSave: (value: ActionInput) => Promise<void>; onBack: () => void }) {
   const [value, setValue] = useState<ActionInput>(() => action ? { ...action, steps: action.steps.map(step => ({ ...step })), node_ids: [...action.node_ids] } : { name: '', description: '', steps: [freshStep()], node_ids: [node.id], confirm_before_run: false });
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  function changeStep(index: number, patch: Partial<ActionStep>) { setValue(current => ({ ...current, steps: current.steps.map((step, i) => i === index ? { ...step, ...patch } : step) })); }
-  function moveStep(index: number, offset: number) {
-    setValue(current => { const steps = [...current.steps]; [steps[index], steps[index + offset]] = [steps[index + offset], steps[index]]; return { ...current, steps }; });
-  }
   async function submit(event: FormEvent) {
     event.preventDefault(); setError('');
     const cleaned = { ...value, name: value.name.trim(), description: value.description.trim(), steps: value.steps.map(step => ({ ...step, name: step.name.trim() })) };
@@ -29,15 +25,7 @@ function ActionForm({ action, node, nodes, onSave, onBack }: { action?: Action; 
     <fieldset disabled={busy} className="action-fieldset">
       <label className="field">{t.name}<input autoFocus required maxLength={100} value={value.name} placeholder={t.actionNamePlaceholder} onChange={event => setValue(current => ({ ...current, name: event.target.value }))} /></label>
       <label className="field">{t.description}<span className="optional">{t.optional}</span><textarea maxLength={2000} rows={2} value={value.description} placeholder={t.actionDescriptionPlaceholder} onChange={event => setValue(current => ({ ...current, description: event.target.value }))} /></label>
-      <div className="action-section-heading"><h3>{t.actionSteps}</h3><span>{value.steps.length}/50</span></div>
-      <p className="hint action-context-note">{t.independentSteps}</p>
-      <div className="action-steps">{value.steps.map((step, index) => <section className="action-step-editor" key={index} aria-label={`${t.step} ${index + 1}`}>
-        <div className="action-step-toolbar"><strong>{t.step} {index + 1}</strong><div><button type="button" className="icon-button" disabled={index === 0} title={t.moveUp} aria-label={`${t.moveUp} ${t.step} ${index + 1}`} onClick={() => moveStep(index, -1)}>↑</button><button type="button" className="icon-button" disabled={index === value.steps.length - 1} title={t.moveDown} aria-label={`${t.moveDown} ${t.step} ${index + 1}`} onClick={() => moveStep(index, 1)}>↓</button><button type="button" className="icon-button danger-hover" disabled={value.steps.length === 1} title={t.removeStep} aria-label={`${t.removeStep} ${index + 1}`} onClick={() => setValue(current => ({ ...current, steps: current.steps.filter((_, i) => i !== index) }))}>×</button></div></div>
-        <label className="field">{t.stepName}<span className="optional">{t.optional}</span><input maxLength={100} value={step.name} onChange={event => changeStep(index, { name: event.target.value })} /></label>
-        <label className="field">{t.commandLabel}<textarea required className="action-command-input" rows={3} maxLength={16384} spellCheck={false} autoCapitalize="none" value={step.command} onChange={event => changeStep(index, { command: event.target.value })} /></label>
-        <div className="form-row"><label className="field action-timeout">{t.timeoutSeconds}<input required type="number" min={1} max={86400} step={1} value={Number.isNaN(step.timeout_seconds) ? '' : step.timeout_seconds} onChange={event => changeStep(index, { timeout_seconds: event.target.value === '' ? Number.NaN : Number(event.target.value) })} /></label><label className="field grow">{t.onError}<select value={step.on_error} onChange={event => changeStep(index, { on_error: event.target.value as ActionStep['on_error'] })}><option value="stop">{t.stopSequence}</option><option value="continue">{t.continueSequence}</option></select></label></div>
-      </section>)}</div>
-      <button type="button" className="button button-secondary" disabled={value.steps.length >= 50} onClick={() => setValue(current => ({ ...current, steps: [...current.steps, freshStep()] }))}>+ {t.addStep}</button>
+      <ActionSteps steps={value.steps} onChange={steps => setValue(current => ({ ...current, steps }))} />
       <div className="action-section-heading action-assignment-heading"><h3>{t.assignedNodes}</h3></div>
       <div className="action-node-picker">{nodes.map(item => <label className="action-checkbox" key={item.id}><input type="checkbox" checked={value.node_ids.includes(item.id)} onChange={event => setValue(current => ({ ...current, node_ids: event.target.checked ? [...current.node_ids, item.id] : current.node_ids.filter(id => id !== item.id) }))} /><span><NodeName node={item} /><code>{item.ssh_target}</code></span></label>)}</div>
       {!value.node_ids.length && <p className="hint">{t.noAssignedNodes}</p>}
@@ -79,9 +67,9 @@ function RunDetail({ run, node, busy, onCancel }: { run: ActionRun; node?: Node;
 
 type View = { kind: 'list' } | { kind: 'edit'; action?: Action } | { kind: 'history'; action?: Action } | { kind: 'run'; id: string } | { kind: 'confirm' | 'delete'; action: Action };
 
-export function NodeActions({ node, nodes, online, onClose }: { node: Node; nodes: Node[]; online: boolean; onClose: () => void }) {
+export function NodeActions({ node, nodes, online, onClose, initialRunID }: { node: Node; nodes: Node[]; online: boolean; initialRunID?: string; onClose: () => void }) {
   const [actions, setActions] = useState<Action[]>([]); const [runs, setRuns] = useState<ActionRun[]>([]);
-  const [view, setView] = useState<View>({ kind: 'list' }); const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<View>(initialRunID ? { kind: 'run', id: initialRunID } : { kind: 'list' }); const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const [detailID, setDetailID] = useState('');
   const [detailRevision, setDetailRevision] = useState(0);
   const alive = useRef(true); const operation = useRef(false);

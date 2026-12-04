@@ -145,6 +145,14 @@ func (m *Manager) CancelNode(id string) {
 	}
 }
 
+func (m *Manager) CancelService(nodeID, serviceID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if item := m.active[m.nodes[nodeID]]; item != nil && strings.HasPrefix(item.run.ActionID, "service:"+serviceID+":") {
+		item.cancel()
+	}
+}
+
 func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closed = true

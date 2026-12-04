@@ -78,14 +78,14 @@ func TestBoundedOutput(t *testing.T) {
 }
 
 func TestBackgroundConfigurationPreventsInheritedForwardsAndDetach(t *testing.T) {
-	if err := parseBackgroundConfig("hostname elly\nuser ai\n"); err != nil {
+	if pinned, err := parseBackgroundConfig("hostname elly\nuser ai\n"); err != nil || pinned {
 		t.Fatal(err)
 	}
-	if err := parseBackgroundConfig("hostname elly\nforkafterauthentication no\nsessiontype default\nstdinnull no\n"); err != nil {
+	if pinned, err := parseBackgroundConfig("hostname elly\nforkafterauthentication no\nsessiontype default\nstdinnull no\n"); err != nil || !pinned {
 		t.Fatal(err)
 	}
 	for _, directive := range []string{"localforward 0.0.0.0:8080 localhost:80", "remoteforward *:8080 localhost:80", "dynamicforward *:1080", "forkafterauthentication yes", "stdinnull yes", "sessiontype none"} {
-		err := parseBackgroundConfig("hostname elly\n" + directive + "\n")
+		_, err := parseBackgroundConfig("hostname elly\n" + directive + "\n")
 		if err == nil {
 			t.Errorf("unsafe background SSH configuration accepted: %s", directive)
 			continue
@@ -95,7 +95,7 @@ func TestBackgroundConfigurationPreventsInheritedForwardsAndDetach(t *testing.T)
 			t.Errorf("configuration issue lost its category: %s", code)
 		}
 	}
-	if err := parseBackgroundConfig("unexpected output\n"); err == nil {
+	if _, err := parseBackgroundConfig("unexpected output\n"); err == nil {
 		t.Fatal("invalid effective config accepted")
 	}
 }

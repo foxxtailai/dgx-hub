@@ -18,6 +18,7 @@ func (s *Server) actionRoutes() {
 	s.mux.HandleFunc("PATCH /api/actions/{id}", s.updateAction)
 	s.mux.HandleFunc("DELETE /api/actions/{id}", s.deleteAction)
 	s.mux.HandleFunc("POST /api/nodes/{nodeID}/actions/{actionID}/runs", s.startAction)
+	s.mux.HandleFunc("POST /api/services/{serviceID}/actions/{actionID}/runs", s.startServiceAction)
 	s.mux.HandleFunc("GET /api/action-runs", s.listActionRuns)
 	s.mux.HandleFunc("GET /api/action-runs/{id}", s.getActionRun)
 	s.mux.HandleFunc("POST /api/action-runs/{id}/cancel", s.cancelActionRun)
@@ -112,7 +113,40 @@ func (s *Server) startAction(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "this action is not assigned to the selected node")
 		return
 	}
-	if a.ConfirmBeforeRun && !input.Confirmed {
+	s.launchAction(w, n, a, input.Confirmed)
+}
+
+func (s *Server) startServiceAction(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Confirmed bool `json:"confirmed"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	s.configMu.RLock()
+	defer s.configMu.RUnlock()
+	service, err := s.store.Service(r.PathValue("serviceID"))
+	if handleError(w, err) {
+		return
+	}
+	node, err := s.store.Node(service.NodeID)
+	if handleError(w, err) {
+		return
+	}
+	for _, a := range service.Settings.Actions {
+		if a.ID == r.PathValue("actionID") {
+			s.launchAction(w, node, model.Action{
+				ID: "service:" + service.ID + ":" + a.ID, Name: service.Name + " · " + a.Name,
+				Steps: a.Steps, ConfirmBeforeRun: a.ConfirmBeforeRun,
+			}, input.Confirmed)
+			return
+		}
+	}
+	fail(w, http.StatusNotFound, "service action not found")
+}
+
+func (s *Server) launchAction(w http.ResponseWriter, n model.Node, a model.Action, confirmed bool) {
+	if a.ConfirmBeforeRun && !confirmed {
 		fail(w, 409, "confirm this action before running it")
 		return
 	}

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -40,9 +41,9 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("initialize node colors: %w", err)
 	}
-	if err = s.initServiceTunnelSettings(); err != nil {
+	if err = s.initServiceSettings(); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("initialize service tunnel settings: %w", err)
+		return nil, fmt.Errorf("initialize service settings: %w", err)
 	}
 	if err = s.initActions(); err != nil {
 		db.Close()
@@ -69,13 +70,14 @@ func (s *Store) initNodeColors() error {
 	return nil
 }
 
-func (s *Store) initServiceTunnelSettings() error {
+func (s *Store) initServiceSettings() error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	for _, column := range []struct{ name, definition string }{
+		{"settings", "TEXT NOT NULL DEFAULT '{}'"},
 		{"fixed_local_port", "INTEGER CHECK(fixed_local_port BETWEEN 1 AND 65535)"},
 		{"auto_start_tunnel", "INTEGER NOT NULL DEFAULT 0 CHECK(auto_start_tunnel IN (0,1))"},
 	} {
@@ -144,11 +146,15 @@ func (s *Store) DeleteNode(id string) error {
 	return changed(result, err)
 }
 
-const serviceColumns = "id,name,node_id,remote_host,remote_port,scheme,path,fixed_local_port,auto_start_tunnel"
+const serviceColumns = "id,name,node_id,remote_host,remote_port,scheme,path,fixed_local_port,auto_start_tunnel,settings"
 
 func scanService(row interface{ Scan(...any) error }) (model.Service, error) {
 	var v model.Service
-	err := row.Scan(&v.ID, &v.Name, &v.NodeID, &v.RemoteHost, &v.RemotePort, &v.Scheme, &v.Path, &v.FixedLocalPort, &v.AutoStartTunnel)
+	var settings []byte
+	err := row.Scan(&v.ID, &v.Name, &v.NodeID, &v.RemoteHost, &v.RemotePort, &v.Scheme, &v.Path, &v.FixedLocalPort, &v.AutoStartTunnel, &settings)
+	if err == nil {
+		err = json.Unmarshal(settings, &v.Settings)
+	}
 	return v, err
 }
 
@@ -178,12 +184,16 @@ func (s *Store) Service(id string) (model.Service, error) {
 }
 
 func (s *Store) SaveService(v model.Service, create bool) (model.Service, error) {
-	if create {
-		v.ID = newID()
-		_, err := s.db.Exec("INSERT INTO services("+serviceColumns+") VALUES(?,?,?,?,?,?,?,?,?)", v.ID, v.Name, v.NodeID, v.RemoteHost, v.RemotePort, v.Scheme, v.Path, v.FixedLocalPort, v.AutoStartTunnel)
+	settings, err := json.Marshal(v.Settings)
+	if err != nil {
 		return v, err
 	}
-	result, err := s.db.Exec("UPDATE services SET name=?,node_id=?,remote_host=?,remote_port=?,scheme=?,path=?,fixed_local_port=?,auto_start_tunnel=? WHERE id=?", v.Name, v.NodeID, v.RemoteHost, v.RemotePort, v.Scheme, v.Path, v.FixedLocalPort, v.AutoStartTunnel, v.ID)
+	if create {
+		v.ID = newID()
+		_, err := s.db.Exec("INSERT INTO services("+serviceColumns+") VALUES(?,?,?,?,?,?,?,?,?,?)", v.ID, v.Name, v.NodeID, v.RemoteHost, v.RemotePort, v.Scheme, v.Path, v.FixedLocalPort, v.AutoStartTunnel, string(settings))
+		return v, err
+	}
+	result, err := s.db.Exec("UPDATE services SET name=?,node_id=?,remote_host=?,remote_port=?,scheme=?,path=?,fixed_local_port=?,auto_start_tunnel=?,settings=? WHERE id=?", v.Name, v.NodeID, v.RemoteHost, v.RemotePort, v.Scheme, v.Path, v.FixedLocalPort, v.AutoStartTunnel, string(settings), v.ID)
 	return v, changed(result, err)
 }
 
