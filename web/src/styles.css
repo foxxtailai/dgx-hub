@@ -22,12 +22,17 @@
 }
 .service-tile {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(60px, 6vw, 92px);
+  grid-template-columns: 42px minmax(0, 1fr) clamp(60px, 6vw, 92px);
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--panel);
+}
+.service-tile-settings {
+  display: grid;
+  place-items: center;
+  border-right: 1px solid var(--border);
 }
 .service-tile-body {
   display: flex;
