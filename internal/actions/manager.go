@@ -72,6 +72,12 @@ func New(store Store, executor Executor) *Manager {
 }
 
 func (m *Manager) Start(node model.Node, action model.Action) (model.ActionRun, error) {
+	return m.StartWithCompletion(node, action, nil)
+}
+
+// StartWithCompletion calls afterSteps once after execution stops, including on
+// cancellation or failure, before publishing the terminal run status.
+func (m *Manager) StartWithCompletion(node model.Node, action model.Action, afterSteps func()) (model.ActionRun, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -103,7 +109,7 @@ func (m *Manager) Start(node model.Node, action model.Action) (model.ActionRun, 
 	item := &execution{run: run, cancel: cancel}
 	m.active[run.ID], m.nodes[node.ID] = item, run.ID
 	m.wg.Add(1)
-	go m.execute(ctx, node, item)
+	go m.execute(ctx, node, item, afterSteps)
 	return copyRun(run), nil
 }
 
@@ -209,7 +215,7 @@ func (m *Manager) save(item *execution) error {
 	return nil
 }
 
-func (m *Manager) execute(ctx context.Context, node model.Node, item *execution) {
+func (m *Manager) execute(ctx context.Context, node model.Node, item *execution, afterSteps func()) {
 	defer m.wg.Done()
 	defer item.cancel()
 	failed := false
@@ -276,6 +282,9 @@ func (m *Manager) execute(ctx context.Context, node model.Node, item *execution)
 		}
 	}
 	end := time.Now().UTC()
+	if afterSteps != nil {
+		afterSteps()
+	}
 	m.mu.Lock()
 	item.run.Status = "success"
 	if failed {

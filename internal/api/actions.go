@@ -113,7 +113,7 @@ func (s *Server) startAction(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "this action is not assigned to the selected node")
 		return
 	}
-	s.launchAction(w, n, a, input.Confirmed)
+	s.launchAction(w, n, a, input.Confirmed, nil)
 }
 
 func (s *Server) startServiceAction(w http.ResponseWriter, r *http.Request) {
@@ -138,14 +138,14 @@ func (s *Server) startServiceAction(w http.ResponseWriter, r *http.Request) {
 			s.launchAction(w, node, model.Action{
 				ID: "service:" + service.ID + ":" + a.ID, Name: service.Name + " · " + a.Name,
 				Steps: a.Steps, ConfirmBeforeRun: a.ConfirmBeforeRun,
-			}, input.Confirmed)
+			}, input.Confirmed, func() { s.recheckService(service.ID, node.ID) })
 			return
 		}
 	}
 	fail(w, http.StatusNotFound, "service action not found")
 }
 
-func (s *Server) launchAction(w http.ResponseWriter, n model.Node, a model.Action, confirmed bool) {
+func (s *Server) launchAction(w http.ResponseWriter, n model.Node, a model.Action, confirmed bool, afterSteps func()) {
 	if a.ConfirmBeforeRun && !confirmed {
 		fail(w, 409, "confirm this action before running it")
 		return
@@ -155,7 +155,7 @@ func (s *Server) launchAction(w http.ResponseWriter, n model.Node, a model.Actio
 		fail(w, 409, "the node must be online with current metrics before running an action")
 		return
 	}
-	run, err := s.actions.Start(n, a)
+	run, err := s.actions.StartWithCompletion(n, a, afterSteps)
 	if errors.Is(err, actions.ErrBusy) {
 		fail(w, 409, "another action is already running on this node")
 		return
@@ -190,6 +190,10 @@ func (s *Server) listActionRuns(w http.ResponseWriter, r *http.Request) {
 func (s *Server) getActionRun(w http.ResponseWriter, r *http.Request) {
 	run, err := s.actions.Run(r.PathValue("id"))
 	if handleError(w, err) {
+		return
+	}
+	if r.URL.Query().Get("status_only") == "1" {
+		jsonResponse(w, 200, map[string]string{"status": run.Status})
 		return
 	}
 	jsonResponse(w, 200, run)

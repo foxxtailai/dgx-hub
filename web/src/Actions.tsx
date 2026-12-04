@@ -67,9 +67,9 @@ function RunDetail({ run, node, busy, onCancel }: { run: ActionRun; node?: Node;
 
 type View = { kind: 'list' } | { kind: 'edit'; action?: Action } | { kind: 'history'; action?: Action } | { kind: 'run'; id: string } | { kind: 'confirm' | 'delete'; action: Action };
 
-export function NodeActions({ node, nodes, online, onClose, initialRunID }: { node: Node; nodes: Node[]; online: boolean; initialRunID?: string; onClose: () => void }) {
+export function NodeActions({ node, nodes, online, onClose }: { node: Node; nodes: Node[]; online: boolean; onClose: () => void }) {
   const [actions, setActions] = useState<Action[]>([]); const [runs, setRuns] = useState<ActionRun[]>([]);
-  const [view, setView] = useState<View>(initialRunID ? { kind: 'run', id: initialRunID } : { kind: 'list' }); const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<View>({ kind: 'list' }); const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const [detailID, setDetailID] = useState('');
   const [detailRevision, setDetailRevision] = useState(0);
   const alive = useRef(true); const operation = useRef(false);

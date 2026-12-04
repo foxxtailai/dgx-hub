@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"dgx-hub/internal/actions"
 	"dgx-hub/internal/model"
 	"dgx-hub/internal/storage"
 )
@@ -197,5 +198,96 @@ func TestServiceBodyLimit(t *testing.T) {
 		if w.Code != 413 || !strings.Contains(w.Body.String(), "2048 KiB") {
 			t.Fatal(w.Code, w.Body.String())
 		}
+	}
+}
+
+type gatedServiceAction struct {
+	started chan struct{}
+	finish  chan struct{}
+}
+
+func (gate gatedServiceAction) Execute(ctx context.Context, _ model.Node, _ model.ActionStep, _, _ io.Writer) (*int, error) {
+	close(gate.started)
+	select {
+	case <-gate.finish:
+		code := 0
+		return &code, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestServiceActionCompletionRefreshesOnlyItsProbe(t *testing.T) {
+	s, node, _ := actionSetup(t, false)
+	s.actions.Close()
+	gate := gatedServiceAction{started: make(chan struct{}), finish: make(chan struct{})}
+	s.actions = actions.New(s.store, gate)
+	service := savedService(t, s, node, model.ServiceSettings{
+		CheckCommand: "service", IntervalSeconds: 3600,
+		Actions: []model.ServiceAction{{ID: "stop", Name: "Stop", Steps: []model.ActionStep{{Command: "stop"}}}},
+	})
+	other := savedService(t, s, node, model.ServiceSettings{CheckCommand: "other", IntervalSeconds: 3600})
+	first, refreshed, otherProbes := make(chan struct{}), make(chan struct{}), make(chan struct{}, 2)
+	s.probe = func(ctx context.Context, _, command string, _, _ io.Writer) (*int, error) {
+		code := 0
+		if command == "other" {
+			otherProbes <- struct{}{}
+			return &code, nil
+		}
+		select {
+		case <-first:
+			close(refreshed)
+			code = 3
+			return &code, errors.New("inactive")
+		default:
+			close(first)
+			<-ctx.Done()
+			return &code, nil // A stale result from the superseded probe.
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	s.Start(ctx)
+	defer func() { cancel(); s.Wait() }()
+	wait := func(ready <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-ready:
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for command")
+		}
+	}
+	wait(first)
+	wait(otherProbes)
+	w := request(s, "POST", "/api/services/"+service.ID+"/actions/stop/runs", `{}`, true)
+	if w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	wait(gate.started)
+	select {
+	case <-refreshed:
+		t.Fatal("refreshed during the action")
+	default:
+	}
+	close(gate.finish)
+	wait(refreshed)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		w := request(s, "GET", "/api/service-activity", "", false)
+		var statuses map[string]string
+		if err := json.Unmarshal(w.Body.Bytes(), &statuses); err != nil {
+			t.Fatal(err)
+		}
+		if statuses[service.ID] == "inactive" && statuses[other.ID] == "active" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(statuses)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	select {
+	case <-otherProbes:
+		t.Fatal("another service was rechecked")
+	default:
 	}
 }

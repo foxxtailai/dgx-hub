@@ -41,7 +41,7 @@ export const t = {
   checking: 'Checking connection…', setupTitle: 'Get your node connected', setupSubtitle: 'DGX Hub uses your system SSH client and keys. Your passwords stay in your terminal.',
   checkingDescription: 'Testing SSH without an interactive password prompt.', checkAgain: 'Check again', openTerminal: 'Open terminal',
   copy: 'Copy', copied: 'Copied', copyFailed: 'Could not copy. Select and copy the command manually.', close: 'Close',
-  deleteNodeTitle: 'Delete this node?', deleteServiceTitle: 'Delete this service?',
+  deleteNodeTitle: 'Delete this node?', deleteServiceTitle: 'Delete this service?', deleteService: 'Delete service',
   deleteNodeDescription: 'This removes the node and the following saved services. Their DGX Hub tunnels will close.',
   deleteNodeEmptyDescription: 'This removes the node from DGX Hub. Its running tunnels will close.',
   deleteServiceDescription: 'This removes the saved service and closes its DGX Hub tunnel.',
