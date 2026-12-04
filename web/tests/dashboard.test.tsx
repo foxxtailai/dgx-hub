@@ -118,7 +118,9 @@ it('defaults tunnel settings and saves, restores, and clears them from the servi
 
 it('saves a service-specific action, hides Open and confirms the command on the tile', async () => {
   render(<App />); await settle();
-  expect(screen.getByRole('link', { name: 'Open Notebook' }).getAttribute('href')).toContain('token=launch');
+  const openLink = screen.getByRole('link', { name: 'Open Notebook' });
+  expect(openLink.getAttribute('href')).toContain('token=launch');
+  expect(openLink.textContent).toBe('Open');
   const dialog = await open('Edit Notebook');
   fireEvent.change(dialog.getByLabelText(/Check command/), { target: { value: 'check-notebook' } });
   fireEvent.change(dialog.getByLabelText('Polling interval (seconds)'), { target: { value: '3600' } });

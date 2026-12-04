@@ -24,15 +24,24 @@ export function ServiceTile({ service, node, token, activity, online, busy, onEd
   const confirmingAction = visibleActions.find(action => action.id === confirmID && action.confirm_before_run);
   const openIcon = <ButtonIcon button={settings.open} fallback="open" />;
   return <article className="service-tile" aria-label={service.name}>
-    <div className="service-tile-settings">
-      <button className="icon-button" title={t.edit} aria-label={`${t.edit} ${service.name}`} onClick={onEdit}><Icon name="edit" size={16} /></button>
-    </div>
-    <div className="service-tile-body">
-      <h3>{service.name}</h3>
+    <header className="service-tile-header">
+      <button className="icon-button service-tile-settings" title={t.edit} aria-label={`${t.edit} ${service.name}`} onClick={onEdit}><Icon name="settings" size={16} /></button>
+      <div className="service-tile-identity">
+        <div className="service-tile-title">
+          <h3>{service.name}</h3>
+          <span className={`activity activity-${status}`} role="img" aria-label={t.activity[status]} title={t.activity[status]} />
+        </div>
+        <div className="service-tile-node"><NodeName node={node} fallback={node ? undefined : t.unknownNode} /></div>
+      </div>
+      <div className="service-tile-art">
+        {settings.icon ? <img alt="" src={svgURL(settings.icon)} /> : <Icon name="server" size={28} />}
+      </div>
+    </header>
+    {(!settings.open.hidden || visibleActions.length > 0) && <div className="service-tile-actions">
       <div className="tile-buttons">
         {!settings.open.hidden && (token && !settings.open.confirm_before_run
-          ? <a className="icon-button" href={openURL(service, token)} target="_blank" rel="noopener noreferrer" title={openLabel} aria-label={openLabel}>{openIcon}</a>
-          : <button className="icon-button" disabled={!token} onClick={() => setConfirmID(confirmID === 'open' ? undefined : 'open')} title={openLabel} aria-label={openLabel}>{openIcon}</button>)}
+          ? <a className="button tile-open" href={openURL(service, token)} target="_blank" rel="noopener noreferrer" title={openLabel} aria-label={openLabel}>{openIcon}{t.open}</a>
+          : <button className="button tile-open" disabled={!token} onClick={() => setConfirmID(confirmID === 'open' ? undefined : 'open')} title={openLabel} aria-label={openLabel}>{openIcon}{t.open}</button>)}
         {visibleActions.map(action => <button key={action.id} className="icon-button" disabled={!online || busy} title={!online ? t.offlineAction : busy ? t.nodeActionBusy : action.name} aria-label={action.name} onClick={() => {
           if (action.confirm_before_run) {
             setConfirmID(confirmID === action.id ? undefined : action.id);
@@ -58,11 +67,6 @@ export function ServiceTile({ service, node, token, activity, online, busy, onEd
           onAction(confirmingAction, true);
         }}>{t.run}</button>
       </div>}
-    </div>
-    <div className="service-tile-art">
-      <span className={`activity activity-${status}`} role="img" aria-label={t.activity[status]} title={t.activity[status]} />
-      {settings.icon ? <img alt="" src={svgURL(settings.icon)} /> : <Icon name="server" size={32} />}
-      <span className="service-tile-node"><NodeName node={node} fallback={node ? undefined : t.unknownNode} /></span>
-    </div>
+    </div>}
   </article>;
 }
