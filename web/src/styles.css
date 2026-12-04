@@ -29,27 +29,37 @@
   border-radius: 10px;
   background: var(--panel);
 }
-.service-tile-body { min-width: 0; padding: 17px; }
-.service-tile-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.service-tile-heading h3 { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-.service-tile-address { display: grid; gap: 4px; margin: 8px 0 14px; font-size: 11px; }
-.service-tile-address code { color: var(--muted); overflow-wrap: anywhere; font-size: 10px; }
+.service-tile-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+  padding: 17px;
+}
+.service-tile-body h3 { max-width: 100%; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .service-tile-art {
   display: grid;
-  place-items: center;
+  justify-items: center;
+  align-content: center;
+  gap: 3px;
+  padding: 7px 5px;
   background: var(--panel-raised);
   color: var(--green);
   border-left: 1px solid var(--border);
 }
-.service-tile-art img { width: 100%; max-height: 90px; padding: 8px; object-fit: contain; }
-.activity { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; color: var(--muted); }
-.activity i { width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
+.service-tile-art img { width: 32px; height: 32px; object-fit: contain; }
+.service-tile-node { max-width: 100%; font-size: 11px; text-align: center; overflow-wrap: anywhere; color: var(--muted); }
+.activity { display: grid; place-items: center; width: 24px; height: 16px; color: var(--muted); }
+.activity::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .activity-active { color: var(--green); }
 .activity-inactive { color: var(--red); }
-.activity-unknown { color: var(--amber); }
+.activity-unknown { color: #ffad70; }
 .tile-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .tile-buttons .icon-button { width: 30px; height: 30px; border: 1px solid var(--border); }
-.tile-buttons .tile-delete { margin-left: auto; }
+.service-form-footer { flex-wrap: wrap; }
+.service-form-footer .delete-service { margin-right: auto; }
 .service-button-icon { display: inline-block; width: 17px; height: 17px; flex: none; mask: center / contain no-repeat; }
 .service-settings { border-top: 1px solid var(--border); margin-top: 22px; padding-top: 20px; }
 .service-settings h3 { margin: 18px 0 12px; font-size: 14px; }

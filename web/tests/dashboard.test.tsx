@@ -18,6 +18,7 @@ let runs: ActionRun[];
 let nextMetric: Promise<Metrics> | undefined;
 let nextNodes: Promise<{ nodes: Node[] }> | undefined;
 let savedService: Service;
+let serviceDeleted: boolean;
 const metricsCalls = () => requests.filter(request => request.path.endsWith('/metrics'));
 const configCalls = () => requests.filter(request => ['/api/nodes', '/api/services'].includes(request.path));
 const settle = () => act(async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); });
@@ -37,12 +38,13 @@ async function open(name: string) {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
-  requests = []; metric = { ...initialMetrics }; runs = []; nextMetric = undefined; nextNodes = undefined; savedService = { ...service };
+  requests = []; metric = { ...initialMetrics }; runs = []; nextMetric = undefined; nextNodes = undefined; savedService = { ...service }; serviceDeleted = false;
   vi.mocked(getSession).mockResolvedValue({ csrf_token: 'csrf', launch_token: 'launch', version: 'test' });
   vi.mocked(api).mockImplementation(async (path, method = 'GET', body, signal) => {
     requests.push({ path, signal });
     if (path === '/api/nodes') { const result = nextNodes; nextNodes = undefined; return result || { nodes: [node] }; }
-    if (path === '/api/services') return { services: [savedService] };
+    if (path === '/api/services') return { services: serviceDeleted ? [] : [savedService] };
+    if (path === '/api/services/service' && method === 'DELETE') { serviceDeleted = true; return; }
     if (path === '/api/service-activity') return { [service.id]: 'active' };
     if (path.startsWith('/api/services/service/actions/') && method === 'POST') {
       runs = [{ id: 'run', action_id: 'service:service:restart', action_name: 'Restart notebook', node_id: node.id,
@@ -58,6 +60,34 @@ beforeEach(() => {
     if (path === '/api/action-runs/run/cancel') { runs = [{ ...runs[0], status: 'cancelled' }]; return runs[0]; }
     throw new Error(`Unexpected request: ${method} ${path}`);
   });
+});
+
+it('deletes from settings and keeps unsaved edits when confirmation is cancelled', async () => {
+  render(<App />); await settle();
+  const tile = within(screen.getByRole('article', { name: 'Notebook' }));
+  expect(tile.queryByRole('button', { name: /delete/i })).toBeNull();
+  expect(tile.queryByText(/127\.0\.0\.1/)).toBeNull();
+  expect(tile.getByRole('img', { name: 'Not monitored' }).title).toBe('Not monitored');
+  const create = await open('Add service');
+  expect(create.queryByRole('button', { name: 'Delete service' })).toBeNull();
+  fireEvent.click(create.getByRole('button', { name: 'Cancel' })); await settle();
+
+  const form = await open('Edit Notebook');
+  const name = form.getByLabelText('Name') as HTMLInputElement;
+  fireEvent.change(name, { target: { value: 'Unsaved name' } });
+  const confirm = () => within(screen.getByRole('dialog', { name: 'Delete this service?' }));
+  fireEvent.click(form.getByRole('button', { name: 'Delete service' })); await settle();
+  const before = requests.length;
+  await advance(35_000);
+  expect(requests).toHaveLength(before);
+  fireEvent.click(confirm().getByRole('button', { name: 'Cancel' })); await settle();
+  expect(name.value).toBe('Unsaved name');
+  expect(serviceDeleted).toBe(false);
+
+  fireEvent.click(form.getByRole('button', { name: 'Delete service' })); await settle();
+  fireEvent.click(confirm().getByRole('button', { name: 'Delete' })); await settle();
+  expect(serviceDeleted).toBe(true);
+  expect(screen.queryByRole('article', { name: 'Notebook' })).toBeNull();
 });
 
 it('defaults tunnel settings and saves, restores, and clears them from the service editor', async () => {
@@ -109,7 +139,9 @@ it('saves a service-specific action, hides Open and confirms the command on the 
   expect(savedService.settings).toMatchObject({ open: { hidden: true }, check_command: 'check-notebook', interval_seconds: 5,
     actions: [{ svg, color: '#abcdef', name: 'Restart notebook', confirm_before_run: true }] });
   expect(screen.queryByRole('link', { name: 'Open Notebook' })).toBeNull();
-  expect(screen.getByText('Active')).toBeTruthy();
+  const status = screen.getByRole('img', { name: 'Active' });
+  expect(status.title).toBe('Active');
+  expect(screen.queryByText('Active')).toBeNull();
   const confirm = await open('Restart notebook');
   expect(confirm.getByText('restart-notebook')).toBeTruthy();
   expect(requests.filter(request => request.path.endsWith('/runs'))).toHaveLength(0);
@@ -153,7 +185,7 @@ describe('dashboard polling', () => {
     expect(screen.queryByText('Loading your workspace…')).toBeNull();
   });
 
-  it.each(['Add node', 'Edit Elly', 'Delete Elly', 'Add service', 'Edit Notebook', 'Delete Notebook', 'SSH setup', 'Actions'])(
+  it.each(['Add node', 'Edit Elly', 'Delete Elly', 'Add service', 'Edit Notebook', 'SSH setup', 'Actions'])(
     'pauses throughout %s and refreshes exactly once on close', async name => {
       render(<App />); await settle();
       const dialog = await open(name);

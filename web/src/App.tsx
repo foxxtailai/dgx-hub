@@ -79,7 +79,7 @@ function NodeForm({ node, onClose, onSave }: { node?: Node; onClose: () => void;
   </form></Modal>;
 }
 
-function ServiceForm({ service, nodes, onClose, onSave }: { service?: Service; nodes: Node[]; onClose: () => void; onSave: (value: ServiceInput) => Promise<void> }) {
+function ServiceForm({ service, nodes, onClose, onSave, onDelete }: { service?: Service; nodes: Node[]; onClose: () => void; onDelete: (service: Service) => void; onSave: (value: ServiceInput) => Promise<void> }) {
   const [value, setValue] = useState({
     settings: settingsFor(service?.settings),
     name: service?.name || '', node_id: service?.node_id || nodes[0]?.id || '',
@@ -118,7 +118,11 @@ function ServiceForm({ service, nodes, onClose, onSave }: { service?: Service; n
     </label>
     <ServiceSettingsFields value={value.settings} onChange={settings => change('settings', settings)} />
     {error && <div className="form-error" role="alert"><Icon name="alert" size={16} />{error}</div>}
-    <div className="modal-footer"><button type="button" className="button button-secondary" disabled={busy} onClick={onClose}>{t.cancel}</button><button className="button button-primary" disabled={busy}>{busy ? t.saving : service ? t.save : t.addService}</button></div>
+    <div className="modal-footer service-form-footer">
+      {service && <button type="button" className="button button-quiet danger-hover delete-service" disabled={busy} onClick={() => onDelete(service)}><Icon name="trash" size={15} />{t.deleteService}</button>}
+      <button type="button" className="button button-secondary" disabled={busy} onClick={onClose}>{t.cancel}</button>
+      <button className="button button-primary" disabled={busy}>{busy ? t.saving : service ? t.save : t.addService}</button>
+    </div>
   </form></Modal>;
 }
 
@@ -187,6 +191,11 @@ export default function App() {
       setLaunching(false);
     }
   }
+  function cancelDelete() {
+    if (deleting) return;
+    setDialogError('');
+    setEditor(editor?.type === 'delete-service' ? { type: 'service', service: editor.service } : undefined);
+  }
   async function remove() {
     if (editor?.type !== 'delete-node' && editor?.type !== 'delete-service') return;
     setDeleting(true); setDialogError('');
@@ -209,7 +218,7 @@ export default function App() {
               <ServiceTile key={service.id} service={service} node={nodes.find(node => node.id === service.node_id)}
                 token={session?.launch_token} activity={activity[service.id]} busy={launching}
                 online={metrics[service.node_id]?.status === 'online' && !metrics[service.node_id]?.stale}
-                onEdit={() => openEditor({ type: 'service', service })} onDelete={() => openEditor({ type: 'delete-service', service })}
+                onEdit={() => openEditor({ type: 'service', service })}
                 onConfirmOpen={() => openEditor({ type: 'confirm-service', service })} onAction={action => void runServiceAction(service, action)} />
             )}</div> : <div className="empty-state empty-services"><div className="empty-art"><Icon name="link" size={32} /></div><h3>{t.noServicesTitle}</h3><p>{nodes.length ? t.noServicesDescription : t.addNodeFirst}</p>{nodes.length > 0 && <button className="button button-secondary" onClick={() => openEditor({ type: 'service' })}><Icon name="plus" size={16} />{t.addService}</button>}</div>}
           </section>
@@ -218,7 +227,7 @@ export default function App() {
       </main>
     </div>
     {editor?.type === 'node' && <NodeForm node={editor.node} onClose={() => setEditor(undefined)} onSave={saveNode} />}
-    {editor?.type === 'service' && <ServiceForm service={editor.service} nodes={nodes} onClose={() => setEditor(undefined)} onSave={saveService} />}
+    {(editor?.type === 'service' || editor?.type === 'delete-service') && <ServiceForm service={editor.service} nodes={nodes} onClose={() => setEditor(undefined)} onSave={saveService} onDelete={service => openEditor({ type: 'delete-service', service })} />}
     {editor?.type === 'setup' && <SSHGuide node={editor.node} onClose={() => setEditor(undefined)} onTerminal={() => void terminal(editor.node)} onChecked={afterCheck} />}
     {editor?.type === 'actions' && <NodeActions initialRunID={editor.initialRunID} node={nodes.find(node => node.id === editor.node.id) || editor.node} nodes={nodes} online={metrics[editor.node.id]?.status === 'online' && !metrics[editor.node.id]?.stale} onClose={() => setEditor(undefined)} />}
     {editor?.type === 'confirm-service' && <Modal title={editor.action ? t.confirmRun : t.openConfirm} onClose={() => !launching && setEditor(undefined)}>
@@ -230,7 +239,7 @@ export default function App() {
           : session && <a className="button button-primary" href={openURL(editor.service, session.launch_token) + '&confirmed=1'} target="_blank" rel="noopener noreferrer" onClick={() => setEditor(undefined)}>{t.open}</a>}
       </div>
     </Modal>}
-    {(editor?.type === 'delete-node' || editor?.type === 'delete-service') && <Modal title={editor.type === 'delete-node' ? t.deleteNodeTitle : t.deleteServiceTitle} onClose={() => !deleting && setEditor(undefined)}><div className="delete-content"><div className="delete-target"><Icon name={editor.type === 'delete-node' ? 'server' : 'link'} /><strong>{editor.type === 'delete-node' ? <NodeName node={editor.node} /> : editor.service.name}</strong></div><p>{editor.type === 'delete-node' ? deleteServices.length ? t.deleteNodeDescription : t.deleteNodeEmptyDescription : t.deleteServiceDescription}</p>{deleteServices.length > 0 && <ul className="delete-services">{deleteServices.map(service => <li key={service.id}><Icon name="link" size={14} />{service.name}</li>)}</ul>}<p className="hint">{t.remoteUnaffected}</p>{dialogError && <div role="alert" className="form-error">{dialogError}</div>}</div><div className="modal-footer"><button className="button button-secondary" disabled={deleting} onClick={() => setEditor(undefined)}>{t.cancel}</button><button className="button button-danger" disabled={deleting} onClick={() => void remove()}>{deleting ? t.deleting : t.remove}</button></div></Modal>}
+    {(editor?.type === 'delete-node' || editor?.type === 'delete-service') && <Modal title={editor.type === 'delete-node' ? t.deleteNodeTitle : t.deleteServiceTitle} onClose={cancelDelete}><div className="delete-content"><div className="delete-target"><Icon name={editor.type === 'delete-node' ? 'server' : 'link'} /><strong>{editor.type === 'delete-node' ? <NodeName node={editor.node} /> : editor.service.name}</strong></div><p>{editor.type === 'delete-node' ? deleteServices.length ? t.deleteNodeDescription : t.deleteNodeEmptyDescription : t.deleteServiceDescription}</p>{deleteServices.length > 0 && <ul className="delete-services">{deleteServices.map(service => <li key={service.id}><Icon name="link" size={14} />{service.name}</li>)}</ul>}<p className="hint">{t.remoteUnaffected}</p>{dialogError && <div role="alert" className="form-error">{dialogError}</div>}</div><div className="modal-footer"><button className="button button-secondary" disabled={deleting} onClick={cancelDelete}>{t.cancel}</button><button className="button button-danger" disabled={deleting} onClick={() => void remove()}>{deleting ? t.deleting : t.remove}</button></div></Modal>}
     {notice && <div className={`toast ${notice.error ? 'toast-error' : ''}`} role={notice.error ? 'alert' : 'status'}><Icon name={notice.error ? 'alert' : 'check'} size={19} /><div><p>{notice.text}</p>{notice.command && <CopyCommand command={notice.command} />}</div><button className="icon-button" aria-label={t.dismiss} onClick={() => setNotice(undefined)}><Icon name="close" size={16} /></button></div>}
   </div>;
 }
