@@ -25,7 +25,9 @@ export function ServiceTile({ service, node, token, activity, online, busy, onEd
   const openIcon = <ButtonIcon button={settings.open} fallback="open" />;
   return <article className="service-tile" aria-label={service.name}>
     <header className="service-tile-header">
-      <button className="icon-button service-tile-settings" title={t.edit} aria-label={`${t.edit} ${service.name}`} onClick={onEdit}><Icon name="settings" size={16} /></button>
+      <div className="service-tile-art">
+        {settings.icon ? <img alt="" src={svgURL(settings.icon)} /> : <Icon name="server" size={28} />}
+      </div>
       <div className="service-tile-identity">
         <div className="service-tile-title">
           <h3>{service.name}</h3>
@@ -33,9 +35,7 @@ export function ServiceTile({ service, node, token, activity, online, busy, onEd
         </div>
         <div className="service-tile-node"><NodeName node={node} fallback={node ? undefined : t.unknownNode} /></div>
       </div>
-      <div className="service-tile-art">
-        {settings.icon ? <img alt="" src={svgURL(settings.icon)} /> : <Icon name="server" size={28} />}
-      </div>
+      <button className="icon-button" title={t.edit} aria-label={`${t.edit} ${service.name}`} onClick={onEdit}><Icon name="settings" size={16} /></button>
     </header>
     {(!settings.open.hidden || visibleActions.length > 0) && <div className="service-tile-actions">
       <div className="tile-buttons">
