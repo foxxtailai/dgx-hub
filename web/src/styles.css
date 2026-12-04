@@ -36,7 +36,6 @@
   align-items: center;
   gap: 12px;
 }
-.service-tile-settings { align-self: start; margin-left: -4px; }
 .service-tile-title { display: flex; align-items: center; gap: 8px; }
 .service-tile-title h3 { min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .service-tile-node { margin-top: 5px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
